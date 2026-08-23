@@ -1,0 +1,184 @@
+Product Requirements Document (PRD)
+Overview
+
+NotionAI Scholar is a comprehensive, multi-platform application designed to revolutionize note-taking and studying for students, professionals, and lifelong learners. It solves the core problem of information overload and inefficient studying by leveraging advanced AI/Machine Learning capabilities (e.g., summarization, intelligent quizzing, multi-language support) to transform static notes and large documents into dynamic, actionable study materials. The target audience includes users seeking efficient cross-platform (Web, Mobile, Desktop) access to their study materials with powerful organizational and personalization tools. The core product philosophy is user-centric, ensuring all flows minimize cognitive load and adhere to high accessibility standards. 
+
+
+
+
+Essential Core Features
+
+AI Smart Summarization & Quizzing: Automatically generate concise summaries and diverse quiz formats (including fill-in-the-blanks) from notes, audio recordings, and uploaded documents/PDFs. 
+
+
+Audio Note Processing & "Listen" Feature: Process uploaded audio recordings (lectures, meetings) to generate text, summaries, and quizzes.  Implement a new text-to-speech (TTS) flow to generate and play audio summaries directly in the app, enhancing accessibility.
+
+Spaced Repetition System: Integrate a proprietary algorithm to schedule and deliver quizzes based on memory science, optimizing knowledge retention.
+
+
+Advanced Document AI: Enable processing of large, unsearchable PDF books, including manual splitting/conversion, to unlock AI features for complex source materials. 
+
+
+Cross-Platform Sync & Accessibility: Offer a seamless experience across web, iOS, Android, and desktop (macOS/Windows) with high accessibility (WCAG compliant) and extensive UI customization options (theming). 
+
+
+
+Note Sharing & Collaboration: Allow users to securely share notes, summaries, and quiz sets with other users or via external links.
+
+Tech Stack
+The selected stack prioritizes cross-platform support, robust AI integration, and scalability to handle a large user base and complex data processing. 
+
+
+Front-end:
+Core: React Native (for mobile iOS/Android) and React with TypeScript (for web, macOS, and Windows desktop wrappers like Electron or Tauri). This ensures maximum code reuse across all platforms. 
+
+
+Styling: Utility-first CSS framework (e.g., Tailwind CSS) integrated with a robust Design System to enforce interface styles, color theory, and accessibility principles. 
+
+Back-end:
+
+Serverless Compute: Google Cloud Functions (GCP) or AWS Lambda for primary API services and handling sporadic, resource-intensive tasks (e.g., document processing, AI model calls). 
+
+
+Database: PostgreSQL (for structured relational data like user accounts, metadata, quiz history) and Firestore/MongoDB (for flexible storage of notes, document text, and themes). 
+
+
+Infrastructure: Google Cloud Platform (GCP), leveraging its native AI/ML services (Vertex AI) and integrated serverless environment. 
+
+AI/Integrations/APIs:
+Core AI/ML: Google Vertex AI for hosting custom and pre-trained models.
+
+
+NLP/Summarization: Transformer-based models (e.g., PaLM or Gemini via API) for text summarization, multi-language translation, and quiz generation. 
+
+Audio Processing: Google Speech-to-Text API for converting lecture/meeting audio recordings into searchable text.
+
+
+Text-to-Speech (TTS): Google Cloud Text-to-Speech API (or similar) integrated into a new Genkit flow to convert summary text into audio for the "Listen" feature. 
+
+
+Document AI: Custom flow using OCR (e.g., Google Document AI) and manual chunking logic to process large, unsearchable PDFs. 
+
+Integrations: OAuth APIs (Google Drive, Dropbox, Microsoft 365) for deep file import/export.
+
+Technical Requirements:
+
+Permissions: Mobile platforms require Microphone (for recording), Camera (for potential document scanning), Storage (for file access/caching), and Notifications (for spaced repetition reminders). 
+
+Storage: Secure cloud storage (GCP Cloud Storage/AWS S3) for storing raw media files (audio, PDF, images) and user data, with all data encrypted at rest.
+
+Performance: All screens must load in under 1.5 seconds. AI-driven summary/quiz generation must complete in under 10 seconds for standard-length notes (under 5000 words).
+
+Security: Implement industry-standard OAuth 2.0/JWT authentication. Ensure all data transmission is via TLS/SSL encryption. Follow principle of least privilege for API access.
+
+
+Scalability: Utilize serverless architecture (GCP Functions) and managed database services (Cloud SQL/Firestore) to automatically handle a massive increase in concurrent users and AI processing load. 
+
+Offline capabilities (Mobile/Desktop): Users must be able to view, edit, and create notes offline. New data must be queued and synchronized upon reconnection. 
+
+Design Preferences
+The design will be User-Centric and Minimalist to minimize cognitive load, allowing users to focus entirely on their content. 
+
+
+Interface Style: Clean, Material Design 3 (for Android/Web) and Cupertino (for iOS) inspired, focusing on clarity, hierarchy, and intuitive interaction. Extensive theming options (Light, Dark, High Contrast) will be provided. 
+
+Color Palette: A cool, muted palette (e.g., soft blues, subtle greys, deep navy) with a single vibrant accent color used only for primary CTAs and critical information.
+
+
+Typography: Sans-serif typeface (e.g., Roboto, Inter) for maximum cross-platform readability and accessibility. 
+
+Accessibility: Strict adherence to WCAG 2.1 AA standards. Focus on high contrast ratios, semantic HTML (web), clear focus states, and large tappable areas (44x44 points/pixels) for mobile.
+
+All Screens/Pages
+Home/Dashboard (Route: /home)
+UI elements: Header with user avatar and search, quick-access "New Note" and "Record Audio" CTAs, "Recent Notes" list, "Upcoming Quizzes" widget (powered by Spaced Repetition).
+
+Navigation: Primary landing page after login. Navigates to Note Editor, Quiz View, and Search Results.
+
+Main interactions: Tapping a note opens the editor; tapping the quiz widget starts a quiz; tapping "New Note" starts a blank note.
+
+Note Editor (Route: /note/:id)
+UI elements: Rich Text Editor (supporting Markdown/WYSIWYG), Document metadata panel (tags, source), dedicated "Generate AI Content" button.
+
+Navigation: Arrives from Home/Search/Activity. Leaves to AI Content View or back to Home.
+
+Main interactions: Typing/editing note content; importing files (audio/PDF); clicking the "Generate AI Content" button.
+
+AI Content View (Route: /note/:id/ai-content)
+UI elements: Tabbed interface for Summary, Quizzes, and Key Concepts. The summary section includes the new "Listen" button with a loading indicator.
+
+Navigation: Arrives from Note Editor after AI processing. Leaves back to Note Editor.
+
+Main interactions: Viewing summary; selecting quiz type; clicking the "Listen" button to initiate the TTS flow and audio playback; sharing AI content.
+
+Quiz View (Route: /quiz/:id)
+UI elements: Question display area, diverse input forms (text field for fill-in-the-blanks, radio buttons for multiple-choice), "Submit" button, spaced repetition feedback mechanism.
+
+Navigation: Arrives from AI Content View or Home (Upcoming Quizzes widget). Leaves to Quiz Results or back to Home.
+
+Main interactions: Answering questions; submitting answers; marking confidence level (for SR algorithm).
+
+Settings/Preferences (Route: /settings)
+UI elements: Profile information, list of setting categories (Account, Themes/Customization, AI Preferences, Integrations).
+
+Navigation: Arrives from the Profile button in the main navigation. Leaves back to Home.
+
+Main interactions: Adjusting theme (color palette/font size); linking third-party accounts (e.g., Google Drive); configuring notification preferences.
+
+App Menu and Navigation Structure
+The primary navigation for mobile will be a Bottom Tab Bar, while the web/desktop version will use a persistent Left Sidebar for optimal screen utilization.
+
+Home (Dashboard)
+├── Recent Notes/Activity
+├── Upcoming Quizzes
+Note Editor
+├── AI Content View
+│   ├── Summary (with "Listen" button)
+│   └── Quizzes
+Search
+Share/Social (My Shared Notes, Discover)
+Profile
+    ├── Settings
+    │   ├── Themes/Customization
+    │   └── Integrations
+    └── History
+
+User Flow
+First Launch Flow for NotionAI Scholar:
+User downloads/visits app.
+
+Onboarding Experience: A quick, 3-screen walkthrough highlighting the core AI features (summarization, quizzing, multi-platform).
+
+User signs up/logs in via Email/Google/Apple.
+
+User lands on the Home/Dashboard screen.
+
+Primary Usage Flow for NotionAI Scholar (AI-Powered Study):
+User initiates core action: Creates a new note or uploads a PDF/audio file in the Note Editor.
+
+User interacts with the main feature: User clicks "Generate AI Content" and waits for processing (loading indicator displayed).
+
+User achieves primary goal: User reviews the summary and clicks the "Listen" button to hear the audio summary, or starts a generated Quiz.
+
+AI Audio Generation Flow ("Listen" Feature):
+User navigates to the AI Content View for a note/document.
+
+User clicks the "Listen" Button in the Summary section.
+
+App displays a loading indicator and calls the new Genkit TTS flow (text is sent to Google TTS model). 
+
+The TTS model generates the audio file.
+
+Once generated, the audio is played directly in the browser/app via an integrated player. 
+
+Managing Preferences in NotionAI Scholar:
+User navigates to Settings from the Profile menu.
+
+User adjusts a preference: User selects Themes/Customization and switches to the "High Contrast" theme.
+
+Preference is saved: The UI immediately updates, and the preference is saved to the user's profile database.
+
+History/Activity Flow in NotionAI Scholar:
+User accesses their Activity Log from the Home/Dashboard or Profile menu.
+
+User reviews past interactions: User sees a chronological list of notes created, quizzes taken, and AI content generated, with direct links to those items.
