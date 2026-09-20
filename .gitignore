@@ -36,3 +36,6 @@ node_modules/
 *.keystore
 android/keystore.properties
 keystore.properties
+
+# graphify knowledge graph output
+graphify-out/
