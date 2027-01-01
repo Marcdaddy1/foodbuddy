@@ -18,6 +18,8 @@
  * Do not weaken a case here to make a change pass. Fix the matcher.
  */
 import { describe, expect, it } from 'vitest'
+import { ALLERGEN_WORDS, canonicalAllergen } from '../lib/allergens'
+import { classifyIngredient, normalizeOffProduct, offProductSchema } from '../lib/off/normalize'
 import { deriveVerdict, type VerdictInput, type VerdictProduct } from './dietary-profile'
 
 const NO_PROFILE: VerdictInput = {
@@ -211,5 +213,144 @@ describe('custom avoid list', () => {
       { ...NO_PROFILE, customAvoid: ['at'] },
     )
     expect(result.verdict).toBe('safe')
+  })
+})
+
+/**
+ * Plain "Flour" on a UK label means wheat flour, but OFF often records it as
+ * bare `en:flour` with no gluten tag. McVitie's Digestives (5000168001142) came
+ * back Caution only because gluten happened to be listed as a trace; without
+ * that trace it was a false Safe. Runs raw OFF ingredients through the real
+ * normalizer, because that is where the tag was lost.
+ */
+describe('allergen matrix — gluten hidden in flour and oats', () => {
+  const verdictFor = (
+    text: string,
+    id: string | null,
+    over: Record<string, unknown> = {},
+    profile = withAllergy('en:gluten'),
+  ) =>
+    deriveVerdict(
+      normalizeOffProduct(
+        '0',
+        offProductSchema.parse({
+          product_name: 'Test product',
+          ingredients: [{ id, text }],
+          ...over,
+        }),
+        '2027-01-01T00:00:00Z',
+      ),
+      profile,
+    ).verdict
+
+  it.each<[string, string | null]>([
+    ['Flour', 'en:flour'],
+    ['Flour (54%)', null],
+    ['Plain flour', 'en:flour'],
+    ['Self-raising flour', 'en:self-raising-flour'],
+    ['Fortified white flour', 'en:white-flour'],
+    ['Farine', 'en:flour'],
+    ['Rice flour and flour', null],
+    ['Oats', 'en:oat'],
+    ['Rolled oats', 'en:rolled-oats'],
+    ['Oatmeal', 'en:oatmeal'],
+  ])('%s (%s) is Avoid for a gluten allergy', (text, id) => {
+    expect(verdictFor(text, id)).toBe('avoid')
+  })
+
+  it.each<[string, string]>([
+    ['Rice flour', 'en:rice-flour'],
+    ['Brown rice flour', 'en:flour'],
+    ['Maize flour', 'en:corn-flour'],
+    ['Corn (maize) flour', 'en:corn-flour'],
+    ['Flour (rice)', 'en:rice-flour'],
+    ['Farine de riz', 'en:rice-flour'],
+    ['Cornflour', 'en:corn-starch'],
+    ['Chickpea flour', 'en:chickpea-flour'],
+    ['Flour treatment agent', 'en:flour-treatment-agent'],
+    ['Johannisbrotkernmehl', 'en:carob-seed-flour'],
+    ['Locust bean flour', 'en:locust-bean-gum'],
+    ['Goat meat', 'en:goat-meat'],
+  ])('%s (%s) is not mistaken for gluten', (text, id) => {
+    expect(verdictFor(text, id)).toBe('safe')
+  })
+
+  it('flour does not affect an unrelated allergy', () => {
+    expect(verdictFor('Flour', 'en:flour', {}, withAllergy('en:milk'))).toBe('safe')
+  })
+
+  it('Digestives: flour outranks a gluten trace tag', () => {
+    expect(
+      verdictFor('Flour', 'en:flour', {
+        allergens_tags: ['en:milk'],
+        traces_tags: ['en:gluten', 'en:milk'],
+      }),
+    ).toBe('avoid')
+  })
+})
+
+/**
+ * Every word in the allergen list must be recognised as an INGREDIENT, not only
+ * as a product-level tag. Marzipan, miso, albumen, scampi and others resolved
+ * as tags but were classed benign as ingredients, so a product whose allergen
+ * tags were missing came back Safe. Generated from the list itself so a new
+ * word cannot be added without being covered.
+ */
+describe('allergen matrix — every listed word is caught as an ingredient', () => {
+  const tagsFor = (text: string, id: string | null) => classifyIngredient(text, id).allergenTags
+
+  it.each(ALLERGEN_WORDS.map((word) => [word, canonicalAllergen(word)]))('%s -> %s', (word, group) => {
+    const text = word.replace(/-/g, ' ')
+    expect(group).not.toBeNull()
+    expect(tagsFor(text, null)).toContain(group) // label text only
+    expect(tagsFor('Ingredient', `en:${word}`)).toContain(group) // OFF id only
+    expect(tagsFor(`Organic ${text} (4%)`, 'en:other')).toContain(group) // inside a phrase
+  })
+
+  it.each<[string, string]>([
+    ['Œufs frais', 'en:eggs'],
+    ['Nüsse', 'en:nuts'],
+    ['Protéines de lait', 'en:milk'],
+    ['Cacahuètes', 'en:peanuts'],
+    ['Worcester sauce', 'en:fish'],
+  ])('accents and spellings: %s -> %s', (text, group) => {
+    expect(tagsFor(text, null)).toContain(group)
+  })
+
+  it.each<[string, string]>([
+    ['fr:blé', 'en:gluten'],
+    ['fr:œufs', 'en:eggs'],
+    ['de:nüsse', 'en:nuts'],
+  ])('accented product tag %s resolves to %s', (tag, group) => {
+    expect(canonicalAllergen(tag)).toBe(group)
+  })
+
+  it.each<[string, string]>([
+    ['Coconut milk', 'en:milk'],
+    ['Cocoa butter', 'en:milk'],
+    ['Cream of tartar', 'en:milk'],
+    ['Non-dairy creamer', 'en:milk'],
+    ['Latte di cocco', 'en:milk'],
+    ['Leche de almendras', 'en:milk'],
+    ['Eis', 'en:eggs'],
+    ['Nutmeg', 'en:nuts'],
+    ['Butternut squash', 'en:nuts'],
+    ['Noix de coco', 'en:nuts'],
+    ['Grano saraceno', 'en:gluten'],
+    ['Mostaza en grano', 'en:gluten'],
+  ])('%s is not mistaken for %s', (text, group) => {
+    expect(tagsFor(text, null)).not.toContain(group)
+  })
+
+  it('still finds the nut in a plant milk', () => {
+    expect(tagsFor('Leche de almendra', null)).toContain('en:nuts')
+  })
+
+  it('an ingredient we could not verify stays Caution for other allergies', () => {
+    const p = product({
+      ingredients: [{ name: 'Worcestershire sauce', ...classifyIngredient('Worcestershire sauce', null) }],
+    })
+    expect(deriveVerdict(p, withAllergy('en:fish')).verdict).toBe('avoid')
+    expect(deriveVerdict(p, withAllergy('en:gluten')).verdict).toBe('caution')
   })
 })

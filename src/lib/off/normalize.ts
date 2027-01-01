@@ -9,6 +9,7 @@
 import { z } from 'zod'
 import type { NutrimentsPer100, ScoringInput } from '../scoring'
 import type { Tables } from '../database.types'
+import { allergensInText } from '../allergens'
 import type { NormalizedIngredient, NormalizedProduct, RiskClass } from './types'
 
 /* ---------------------------------------------------------------------------
@@ -141,7 +142,7 @@ const ALLERGEN_KEYWORDS: ReadonlyArray<readonly [RegExp, string]> = [
   // `blé` needs a LEADING boundary too: without it, /bl[eé]\b/ matched the tail
   // of ordinary English words — "vegetable oil", "edible starch", and
   // "soluble fibre" all flagged as gluten, which is alarm fatigue at scale.
-  [/wheat|gluten|barley|rye\b|spelt|semolina|kamut|malt\b|weizen|(?<![a-z])bl[eé](?![a-z])|durum|couscous|bulgur|seitan|farro|triticale/i, 'en:gluten'],
+  [/wheat|gluten|barley|rye\b|spelt|semolina|kamut|malt\b|weizen|(?<![a-z])bl[eé](?![a-z])|durum|couscous|bulgur|seitan|farro|triticale|\boats?\b|\boatmeal\b/i, 'en:gluten'],
   [/\bsoy\b|soya|soja|soybean|edamame|tofu/i, 'en:soybeans'],
   [/\begg|albumin|œuf|\bei\b/i, 'en:eggs'],
   [/crustacean|shrimp|prawn|crab\b|lobster|crayfish/i, 'en:crustaceans'],
@@ -171,6 +172,33 @@ const CONTROVERSIAL_RE = /palm oil|palm fat|huile de palme|hydrogenated|shorteni
 const BENIGN_RE =
   /^(sugar|cane sugar|water|carbonated water|salt|sea salt|cocoa|fat-reduced cocoa|cocoa powder|tomato(es)?( (paste|puree|concentrate))?|spirit vinegar|vinegar|garlic|onion|rice|potato(es)?|olive oil|sunflower oil|rapeseed oil|yeast|black pepper|paprika|lemon juice( concentrate)?|apple|banana|strawberr(y|ies))\b/i
 
+/** Grains, pulses and starches whose flour is naturally gluten-free. */
+const GLUTEN_FREE_FLOUR_SOURCE =
+  '(?:rice|corn|maize|potato|tapioca|cassava|manioc|buckwheat|chickpea|gram|lentil|pea|bean|soya?|soybean|lupin|almond|coconut|hazelnut|chestnut|peanut|nut|sorghum|millet|teff|quinoa|amaranth|banana|plantain|linseed|flaxseed|arrowroot|carob|locust|guar)s?(?:[ -](?:seed|bean|kernel)s?)?'
+
+/**
+ * Flour that is not wheat: "rice flour", "corn (maize) flour", "flour (rice)",
+ * "flour from maize". "Flour treatment agent" is an additive, not a flour.
+ */
+const NON_WHEAT_FLOUR_RE = new RegExp(
+  `\\b${GLUTEN_FREE_FLOUR_SOURCE}\\)?[ -]+flours?\\b|\\bflours?[ -]*(?:\\(|from |of )${GLUTEN_FREE_FLOUR_SOURCE}\\b|\\bflour[ -]treatment\\b`,
+  'gi',
+)
+
+/**
+ * True when an ingredient is flour with no gluten-free source named.
+ *
+ * WHY: on a UK label bare "flour" is wheat flour, and OFF records it as
+ * `en:flour` with no allergen. Treating that as benign gave a false Safe to
+ * someone with a gluten allergy. Any flour we cannot place counts as gluten
+ * (CLAUDE.md hard rule #2). The label text wins over the OFF id when it names
+ * a flour, because it is the more specific of the two.
+ */
+function isWheatFlour(name: string, offId: string | null): boolean {
+  const source = /\bflours?\b/i.test(name) ? name : (offId ?? '')
+  return /\bflours?\b/i.test(source.replace(NON_WHEAT_FLOUR_RE, ' '))
+}
+
 function matchAllergenTags(text: string): string[] {
   const tags: string[] = []
   for (const [re, tag] of ALLERGEN_KEYWORDS) {
@@ -191,12 +219,35 @@ export function classifyIngredient(
 ): { riskClass: RiskClass; allergenTags: string[] } {
   const haystack = `${offId ?? ''} ${name}`
   const allergenTags = matchAllergenTags(haystack)
-  if (allergenTags.length > 0) return { riskClass: 'allergen', allergenTags }
-  if (UNDISCLOSED_RE.test(haystack)) return { riskClass: 'unknown', allergenTags: [] }
-  if (ADDITIVE_RE.test(haystack)) return { riskClass: 'additive', allergenTags: [] }
-  if (CONTROVERSIAL_RE.test(haystack)) return { riskClass: 'controversial', allergenTags: [] }
-  if (BENIGN_RE.test(name.trim())) return { riskClass: 'benign', allergenTags: [] }
-  return { riskClass: offId ? 'benign' : 'unknown', allergenTags: [] }
+  if (allergenTags.length > 0) {
+    return { riskClass: 'allergen', allergenTags: withListedAllergens(allergenTags, name, offId) }
+  }
+
+  const listed = withListedAllergens([], name, offId)
+  const { riskClass } = classifyNonAllergen(name, offId)
+  if (listed.length > 0) {
+    // Knowing one allergen in an unverified ingredient does not verify the
+    // rest: Worcestershire sauce is fish, but may hold gluten too. Keep it
+    // unknown so every OTHER declared allergy still gets a Caution.
+    return { riskClass: riskClass === 'unknown' ? 'unknown' : 'allergen', allergenTags: listed }
+  }
+  return { riskClass, allergenTags: [] }
+}
+
+/** Adds allergens found by the shared word list and the flour rule. */
+function withListedAllergens(tags: string[], name: string, offId: string | null): string[] {
+  const all = new Set<string>([...tags, ...allergensInText(offId ?? ''), ...allergensInText(name)])
+  if (isWheatFlour(name, offId)) all.add('en:gluten')
+  return [...all]
+}
+
+function classifyNonAllergen(name: string, offId: string | null): { riskClass: RiskClass } {
+  const haystack = `${offId ?? ''} ${name}`
+  if (UNDISCLOSED_RE.test(haystack)) return { riskClass: 'unknown' }
+  if (ADDITIVE_RE.test(haystack)) return { riskClass: 'additive' }
+  if (CONTROVERSIAL_RE.test(haystack)) return { riskClass: 'controversial' }
+  if (BENIGN_RE.test(name.trim())) return { riskClass: 'benign' }
+  return { riskClass: offId ? 'benign' : 'unknown' }
 }
 
 /** Split a label ingredients string into rough ingredient names. */
@@ -241,7 +292,7 @@ export function tracesFromText(text: string | null): string[] {
   if (!text) return []
   const match = /may contain(?:\s+traces?\s+of)?\s*:?\s*([^.;]*)/i.exec(text)
   if (!match?.[1]) return []
-  return matchAllergenTags(match[1])
+  return [...new Set<string>([...matchAllergenTags(match[1]), ...allergensInText(match[1])])]
 }
 
 /** Best-effort E-number extraction (used for cached rows without additive tags). */
