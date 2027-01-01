@@ -215,64 +215,8 @@ export function deriveVerdict(product: VerdictProduct, profile: VerdictInput): V
     }
   }
 
-  // 3: conservative failure (CLAUDE.md hard rule #2). Anything we could not
-  // positively verify, while the user has a declared allergy, must downgrade.
-  if (profile.allergies.length > 0) {
-    // The full list knows more than the top level: a filling nobody recognises
-    // is fine once its own ingredients are listed and recognised.
-    const listed = product.flatIngredients?.length ? product.flatIngredients : product.ingredients
-    const unknown = listed.find((i) => i.riskClass === 'unknown')
-    const hidden = listed.flatMap((i) => {
-      if (i.contentsListed) return []
-      const often = allergensOftenIn(i.name)
-      const match = profile.allergies.find((a) => often.some((group) => group === canonicalAllergen(a.tag)))
-      return match ? [{ name: i.name, tag: match.tag }] : []
-    })[0]
-
-    if (listed.length === 0) {
-      // No ingredient list. Absence of data must never be read as evidence of
-      // absence, and a few allergen tags on their own do not prove the rest.
-      consider(
-        'caution',
-        "We have no ingredient list for this product — check the physical label",
-      )
-    } else if (hidden) {
-      consider(
-        'caution',
-        `${hidden.name} often contains ${allergenLabel(hidden.tag).toLowerCase()} — check the physical label`,
-      )
-    } else if (unknown) {
-      consider(
-        'caution',
-        `${unknown.name} can't be fully verified — checked because of your allergies`,
-      )
-    } else if (unresolvedTags.length > 0) {
-      // An allergen tag we do not recognise could be the user's allergen under
-      // a name we have not mapped yet.
-      consider(
-        'caution',
-        `"${unresolvedTags[0]}" isn't an allergen we recognise — checked because of your allergies`,
-      )
-    }
-  }
-
-  // 4: custom avoid list. Matches the allergen tags too, not just ingredient
-  // text — a user tracking something outside the 14-allergen list was
-  // previously on a strictly weaker path than a declared allergy.
-  for (const term of profile.customAvoid) {
-    const needle = term.trim().toLowerCase()
-    if (!needle) continue
-    // Word-boundary match so "at" does not fire on "oat base".
-    const boundary = new RegExp(`\\b${needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i')
-    const hit =
-      ingredients.some((i) => boundary.test(i.name)) ||
-      boundary.test(withoutTraces(product.ingredientsRaw ?? '')) ||
-      boundary.test(product.name) ||
-      containsAllergen(needle)
-    if (hit) consider('avoid', `Contains ${term.trim()} — on your avoid list`)
-  }
-
-  // 5: intolerances — same canonical matcher as allergies, and traces count.
+  // 3: intolerances — same canonical matcher as allergies, and traces count.
+  // Before the "could not verify" step: a definite hit is the more useful reason.
   for (const id of profile.intolerances) {
     const option = INTOLERANCE_OPTIONS.find((o) => o.id === id)
     if (!option) continue
@@ -291,6 +235,69 @@ export function deriveVerdict(product: VerdictProduct, profile: VerdictInput): V
         `May contain traces of ${allergenLabel(traceTag).toLowerCase()} — your ${option.label.toLowerCase()} intolerance`,
       )
     }
+  }
+
+  // 4: conservative failure (CLAUDE.md hard rule #2). Anything we could not
+  // positively verify, while the user has an allergy OR an intolerance, must
+  // downgrade: "Safe" would be a guess either way.
+  const watched = [
+    ...profile.allergies.map((a) => a.tag),
+    ...INTOLERANCE_OPTIONS.filter((o) => profile.intolerances.includes(o.id)).flatMap((o) => o.tags),
+  ]
+  if (watched.length > 0) {
+    const because = profile.allergies.length > 0 ? 'allergies' : 'intolerances'
+    // The full list knows more than the top level: a filling nobody recognises
+    // is fine once its own ingredients are listed and recognised.
+    const listed = product.flatIngredients?.length ? product.flatIngredients : product.ingredients
+    const unknown = listed.find((i) => i.riskClass === 'unknown')
+    const hidden = listed.flatMap((i) => {
+      if (i.contentsListed) return []
+      const often = allergensOftenIn(i.name)
+      const match = watched.find((tag) => often.some((group) => group === canonicalAllergen(tag)))
+      return match ? [{ name: i.name, tag: match }] : []
+    })[0]
+
+    if (listed.length === 0) {
+      // No ingredient list. Absence of data must never be read as evidence of
+      // absence, and a few allergen tags on their own do not prove the rest.
+      consider(
+        'caution',
+        "We have no ingredient list for this product — check the physical label",
+      )
+    } else if (hidden) {
+      consider(
+        'caution',
+        `${hidden.name} often contains ${allergenLabel(hidden.tag).toLowerCase()} — check the physical label`,
+      )
+    } else if (unknown) {
+      consider(
+        'caution',
+        `${unknown.name} can't be fully verified — checked because of your ${because}`,
+      )
+    } else if (unresolvedTags.length > 0) {
+      // An allergen tag we do not recognise could be the user's allergen under
+      // a name we have not mapped yet.
+      consider(
+        'caution',
+        `"${unresolvedTags[0]}" isn't an allergen we recognise — checked because of your ${because}`,
+      )
+    }
+  }
+
+  // 5: custom avoid list. Matches the allergen tags too, not just ingredient
+  // text — a user tracking something outside the 14-allergen list was
+  // previously on a strictly weaker path than a declared allergy.
+  for (const term of profile.customAvoid) {
+    const needle = term.trim().toLowerCase()
+    if (!needle) continue
+    // Word-boundary match so "at" does not fire on "oat base".
+    const boundary = new RegExp(`\\b${needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i')
+    const hit =
+      ingredients.some((i) => boundary.test(i.name)) ||
+      boundary.test(withoutTraces(product.ingredientsRaw ?? '')) ||
+      boundary.test(product.name) ||
+      containsAllergen(needle)
+    if (hit) consider('avoid', `Contains ${term.trim()} — on your avoid list`)
   }
 
   // 6: diet patterns. A definite conflict in any chosen diet is the more useful

@@ -276,6 +276,11 @@ const WARNING_RE = new RegExp(
   'gi',
 )
 
+/** Cuts "made on shared equipment" and "not suitable for ... allergy" notes. */
+export function withoutWarnings(text: string): string {
+  return text.replace(WARNING_RE, ' ')
+}
+
 /* ---------------------------------------------------------------------------
  * Reading text
  * ------------------------------------------------------------------------- */
@@ -294,7 +299,7 @@ function scan(text: string): CanonicalAllergen[] {
 
 /** Allergens named as contents. "May contain ..." wording is left out. */
 export function allergensNamedIn(text: string | null | undefined): CanonicalAllergen[] {
-  return text ? scan(withoutTraces(text.replace(WARNING_RE, ' '))) : []
+  return text ? scan(withoutTraces(withoutWarnings(text))) : []
 }
 
 /** Allergens named only in "may contain", "made in a factory ..." wording. */
@@ -302,36 +307,6 @@ export function tracesNamedIn(text: string | null | undefined): CanonicalAllerge
   if (!text) return []
   const clauses = [...(text.match(WARNING_RE) ?? []), ...(text.match(TRACES_RE) ?? [])]
   return [...new Set(clauses.flatMap(scan))]
-}
-
-/**
- * Plain foods that ARE the allergen, so nothing else is hiding in the name.
- * Recipe foods (Worcestershire sauce, mayonnaise, bread) are left off on
- * purpose: knowing one allergen in them says nothing about the others.
- */
-const PLAIN_ALLERGENS = new RegExp(
-  `${START}(?:${alternatives(
-    `milk milkfat buttermilk butter butterfat butteroil cheese cream whey casein caseinate lactose yogurt yoghurt skyr kefir ghee curd
-     mozzarella cheddar parmesan ricotta mascarpone emmental gouda feta
-     wheat wheatgerm barley rye oat oatmeal spelt semolina malt durum gluten bulgur couscous
-     egg albumen soya soybean soy nut peanut macadamia brazil-nut tree-nut pine-nut
-     fish haddock mackerel cod salmon tuna hake halibut plaice pollock pollack sardine pilchard herring sprat trout
-     anchovy anchovies prawn shrimp crab lobster langoustine crayfish mussel oyster squid octopus cuttlefish clam scallop cockle whelk
-     celeriac sesame sulphite sulfite sulphur-dioxide metabisulphite metabisulfite lupin
-     lait beurre creme lactoserum farine-de-ble ble oeuf orge seigle avoine noisette amande
-     milch magermilch vollmilch magermilchpulver vollmilchpulver butterreinfett sahne molke molkenpulver molkenerzeugnis
-     susssmolkenpulver weizenmehl weizen gerste gerstenmalz roggen hafer haferflocken haselnusse mandeln eier
-     latte leche burro siero frumento farina-di-frumento uova nocciole mandorle trigo huevo
-     melk tarwe tarwebloem boter`,
-  )})${END}`,
-  'g',
-)
-
-/** The text without its plain allergen words, to check what else is in there. */
-export function withoutAllergenWords(text: string): string {
-  const words = toWords(withoutTraces(text))
-  const rest = words.replace(PLAIN_ALLERGENS, '')
-  return rest === words ? text : rest.replace(/-/g, ' ').replace(/\|/g, ', ')
 }
 
 /* ---------------------------------------------------------------------------
@@ -345,10 +320,11 @@ const OFTEN_CONTAINS: ReadonlyArray<readonly [readonly CanonicalAllergen[], RegE
     [['en:gluten', 'en:eggs'], '(?<!rice-|glass-|konjac-)noodle|(?<!rice-|fish-|crab-|potato-)cake|cookie|sponge|waffle|pancake|stuffing|sausage|burger|meatball|nugget|haggis|black-pudding|dumpling|worcester(?:shire)?-sauce'],
     [['en:milk', 'en:nuts'], 'pesto'],
     [['en:gluten'], 'yeast-extract'],
+    [['en:peanuts'], '(?<![a-z]-)nuts|(?:mixed|chopped|roasted|salted|assorted|sliced)-nuts'],
     [['en:sulphur-dioxide-and-sulphites'], 'dried-apricot'],
     [['en:mustard', 'en:celery'], 'curry|curry-powder|curry-paste|spice-mix|spice-blend|mixed-spice|seasoning'],
     [['en:celery', 'en:gluten'], 'stock|stock-cube|bouillon|gravy|gravy-powder'],
-    [['en:soybeans', 'en:eggs'], '(?<!sunflower-|rapeseed-|soya-|soy-)lecithin|(?<!sunflower-|rapeseed-|soya-|soy-)e322'],
+    [['en:soybeans', 'en:eggs'], '(?<!sunflower-|rapeseed-|soya-|soy-)(?:lecithin|lecitin|lezithin)[a-z]*|(?<!sunflower-|rapeseed-|soya-|soy-)e322'],
     [['en:soybeans', 'en:gluten'], '(?:hydrolysed-|hydrolyzed-|textured-)?vegetable-protein'],
   ] as ReadonlyArray<readonly [readonly CanonicalAllergen[], string]>
 ).map(([groups, words]) => [groups, new RegExp(`${START}(?:${words})s?${END}`)] as const)

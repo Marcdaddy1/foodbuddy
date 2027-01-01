@@ -583,3 +583,17 @@ describe('diet matrix — real entries already in the repo', () => {
     }
   })
 })
+
+/** Letters the diet check cannot read used to be dropped, which read as "fine". */
+describe('diet matrix — labels in other alphabets', () => {
+  const vegan = (text: string) => verdict(cached(text), 'vegan').verdict
+
+  it.each(['Захар, мляко, вода', 'Свинско месо, сол', 'Говядина, соль', 'Ζάχαρη, γάλα', 'Κοτόπουλο, αλάτι', 'Захар, зорбалекс', '糖, 水'])(
+    '%s is never Safe for a vegan',
+    (text) => expect(vegan(text)).toBe('caution'),
+  )
+
+  it.each(['Захар, вода, сол', 'Кокосово мляко, вода', 'Ελαιόλαδο, αλάτι'])('%s is Safe for a vegan', (text) =>
+    expect(vegan(text)).toBe('safe'),
+  )
+})

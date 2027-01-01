@@ -6,10 +6,20 @@
  * does not treat "é" as a letter.
  */
 import { fold } from './allergens'
+import { translateLabel } from './label-scripts'
+
+/** Stands in for a word in letters we cannot read, so it is never overlooked. */
+const UNREADABLE = ' unreadable '
 
 /** "Émulsifiant : E 471 (bœuf)" -> "emulsifiant|e471|boeuf" */
 export function toWords(text: string): string {
-  return fold(text.normalize('NFKC').replace(/æ/gi, 'ae').replace(/ł/gi, 'l'))
+  return fold(
+    translateLabel(text.normalize('NFKC'))
+      .replace(/æ/gi, 'ae')
+      .replace(/ł/gi, 'l')
+      .replace(/[µμªº]/g, '')
+      .replace(/[^\p{Script=Latin}\P{L}]+/gu, UNREADABLE),
+  )
     .replace(/(?<![a-z])[a-z]{2,3}:(?=\S)/g, '|') // OFF locale prefix, "en:"
     .replace(/&/g, '-and-')
     .replace(/\d+(?:[.,]\d+)?\s*%/g, ' ') // "vegetable 20% stock"
@@ -46,7 +56,7 @@ export function alternatives(words: string): string {
  * listed afterwards is still seen.
  */
 export const TRACES_RE = new RegExp(
-  '(?<![a-zà-ÿ])(?:' +
+  '(?<![a-zà-ÿа-яα-ω])(?:' +
     [
       'kann\\b[^.;)\\n]*\\benthalten(?![a-z])',
       'kan\\b[^.;)\\n]*\\bbevatten(?![a-z])',
@@ -69,8 +79,15 @@ export const TRACES_RE = new RegExp(
           'pode conter',
           'sporen van',
           'geproduceerd in een',
+          'може да (?:съдържа|садржи|содржи)',
+          'мо(?:же|жет|гут|жуть) (?:содержать|містити)',
+          'возможн[а-я]* (?:содержание|наличие|присутствие)',
+          '(?:следи|следы|сліди|трагови) (?:от|од)?',
+          'μπορεί να περιέχ[α-ωά-ώ]*',
+          'ενδέχεται να περιέχ[α-ωά-ώ]*',
+          '(?:ίχνη|ιχνη)',
         ].join('|') +
-        ')(?![a-zà-ÿ])[^.;)\\n]*',
+        ')(?![a-zà-ÿа-яα-ω])[^.;)\\n]*',
     ].join('|') +
     ')',
   'gi',

@@ -515,8 +515,10 @@ describe('allergen matrix — ingredients alone, no allergen tags', () => {
     'Water, garlic zorbalex',
     'Water, colour zorbalex',
     'Water, milk zorbalex',
-    'Захар, мляко, вода', // Cyrillic: sugar, milk, water
-    'Ζάχαρη, γάλα',
+    'Захар, зорбалекс, вода', // one Cyrillic word we do not know
+    'Ζάχαρη, ζορμπαλεξ',
+    'سكر, ماء', // letters we cannot read at all
+    '糖, 水',
     'Water, sausage',
   ])('saved copy: "%s" is never Safe', (text) => {
     for (const tag of ['en:milk', 'en:gluten', 'en:fish']) {
@@ -647,5 +649,130 @@ describe('allergen matrix — ingredients alone, no allergen tags', () => {
       { text: 'Filling', id: 'en:filling', is_in_taxonomy: 1, ingredients: [{ text: 'palm oil', id: 'en:palm-oil', is_in_taxonomy: 1 }] },
     ])
     expect(deriveVerdict(p, { ...NO_PROFILE, customAvoid: ['palm oil'] }).verdict).toBe('avoid')
+  })
+
+  it.each<[string, string]>([
+    ['Захар, мляко, вода', 'en:milk'],
+    ['Сахар, сыворотка сухая, вода', 'en:milk'],
+    ['Масло сливочное, соль', 'en:milk'],
+    ['Борошно пшеничне, вода, сіль', 'en:gluten'],
+    ['Вода, солод, сахар', 'en:gluten'],
+    ['Яичный порошок, соль', 'en:eggs'],
+    ['Белтък, захар', 'en:eggs'],
+    ['Скумрия, сол', 'en:fish'],
+    ['Креветки, соль', 'en:crustaceans'],
+    ['Мидии, сол', 'en:molluscs'],
+    ['Фъстъци, сол', 'en:peanuts'],
+    ['Лешници, захар', 'en:nuts'],
+    ['Захар, емулгатор: соев лецитин', 'en:soybeans'],
+    ['Вода, сельдерей, соль', 'en:celery'],
+    ['Вода, горчица, сол', 'en:mustard'],
+    ['Кунжут, соль', 'en:sesame-seeds'],
+    ['Вино, сулфити', 'en:sulphur-dioxide-and-sulphites'],
+    ['Лупина, сол', 'en:lupin'],
+    ['Ζάχαρη, γάλα', 'en:milk'],
+    ['Ορός γάλακτος, ζάχαρη', 'en:milk'],
+    ['Αλεύρι σίτου, νερό, αλάτι', 'en:gluten'],
+    ['Αυγά, αλάτι', 'en:eggs'],
+    ['Γαρίδες, αλάτι', 'en:crustaceans'],
+    ['Αμύγδαλα, μέλι', 'en:nuts'],
+    ['Φιστίκια, αλάτι', 'en:peanuts'],
+    ['Ταχίνι, αλάτι', 'en:sesame-seeds'],
+  ])('Cyrillic and Greek: %s is Avoid for %s', (text, tag) => {
+    expect(deriveVerdict(saved(text), withAllergy(tag)).verdict).toBe('avoid')
+  })
+
+  it.each<[string, string]>([
+    ['Кокосово мляко, сол', 'en:milk'],
+    ['Какаово масло, захар', 'en:milk'],
+    ['Масло подсолнечное, соль', 'en:milk'],
+    ['Вода, молочная кислота', 'en:milk'],
+    ['Мускатный орех, соль', 'en:nuts'],
+    ['Захар, рибофлавин', 'en:fish'],
+    ['Βούτυρο κακάο, ζάχαρη', 'en:milk'],
+    ['Ελαιόλαδο, αλάτι', 'en:milk'],
+    ['Захар, мляко, вода', 'en:fish'],
+  ])('Cyrillic and Greek: %s is not mistaken for %s', (text, tag) => {
+    expect(deriveVerdict(saved(text), withAllergy(tag)).verdict).toBe('safe')
+  })
+
+  it('reads "may contain" in Bulgarian, Russian and Greek as traces', () => {
+    for (const [text, tag] of [
+      ['Захар, сол. Може да съдържа следи от ядки и мляко.', 'en:milk'],
+      ['Сахар, соль. Может содержать следы арахиса.', 'en:peanuts'],
+      ['Ζάχαρη, αλάτι. Μπορεί να περιέχει ίχνη γάλακτος.', 'en:milk'],
+    ]) {
+      const result = deriveVerdict(saved(text), withAllergy(tag, 'mild'))
+      expect(result, text).toMatchObject({ verdict: 'caution' })
+      expect(result.rule).toMatch(/may contain traces/i)
+    }
+  })
+
+  it.each<[string, string]>([
+    ['Potatoes, seasoning (salt, sugar, onion powder), sunflower oil', 'en:milk'],
+    ['Water. Sugar. Colour (Caramel E150d). Acid (Phosphoric Acid)', 'en:milk'],
+    ['Wheat Flour (Wheat Flour, Calcium, Iron, Niacin (B3), Thiamin), water', 'en:milk'],
+    ['Farine de blé, sucre, huile de tournesol, sel marin', 'en:milk'],
+    ['Coconut milk, cultures (L. bulgaricus, S. thermophilus)', 'en:milk'],
+    ['Dark sugar, emulsifier: lecithins (soya)', 'en:eggs'],
+    ['Hazelnuts 6,5%, sugar', 'en:milk'],
+  ])('saved copy: a fully readable label is Safe: %s', (text, tag) => {
+    expect(deriveVerdict(saved(text), withAllergy(tag)).verdict).toBe('safe')
+  })
+
+  it.each<[string, string]>([
+    ['Curry sauce (milk), salt', 'en:gluten'], // the bracket is an allergen note
+    ['Sausage (contains wheat), salt', 'en:milk'],
+    ['Curry sauce (organic), salt', 'en:gluten'],
+    ['Curry sauce (water, zorbalex), salt', 'en:gluten'],
+    ['Curry sauce (water, salt', 'en:gluten'], // bracket never closes
+    ['Natural flavouring (contains celery), salt', 'en:milk'],
+    ['Whole grain, salt', 'en:gluten'],
+    ['Starch, salt', 'en:gluten'],
+    ['Protein, salt', 'en:milk'],
+    ['Nuts, salt', 'en:peanuts'],
+    ['Leberwurst, salt', 'en:milk'],
+    ['Saucisse, sel', 'en:gluten'],
+    ['Salame, sale', 'en:milk'],
+  ])('saved copy: %s is Caution for %s', (text, tag) => {
+    expect(deriveVerdict(saved(text), withAllergy(tag)).verdict).toBe('caution')
+  })
+
+  it('live: an allergen note on a sauce does not list its contents', () => {
+    const list: Entry[] = [
+      { text: 'Curry sauce', id: 'en:curry-sauce', is_in_taxonomy: 1, ingredients: [{ text: 'milk', id: 'en:milk', is_in_taxonomy: 1 }] },
+    ]
+    expect(deriveVerdict(live('Curry sauce (milk)', list), withAllergy('en:gluten')).verdict).toBe('caution')
+  })
+})
+
+/** "Safe" would be a guess for an intolerance too, so the same rule applies. */
+describe('allergen matrix — intolerances fail conservative', () => {
+  const lactose = { ...NO_PROFILE, intolerances: ['lactose'] }
+  const item = (name: string, riskClass: 'benign' | 'unknown', allergenTags: string[] = []) => ({ name, riskClass, allergenTags })
+
+  it('an ingredient nobody recognises is Caution, and says why', () => {
+    const result = deriveVerdict(product({ ingredients: [item('zorbalex', 'unknown')] }), lactose)
+    expect(result.verdict).toBe('caution')
+    expect(result.rule).toMatch(/can't be fully verified.*intolerances/i)
+  })
+
+  it('no ingredient list is Caution', () => {
+    expect(deriveVerdict(product({ ingredients: [] }), lactose).verdict).toBe('caution')
+  })
+
+  it('a food that often hides the trigger is Caution', () => {
+    const result = deriveVerdict(product({ ingredients: [item('Dark chocolate', 'benign')] }), lactose)
+    expect(result.verdict).toBe('caution')
+    expect(result.rule).toMatch(/often contains milk/i)
+  })
+
+  it('a definite hit is reported before "could not verify"', () => {
+    const p = product({ ingredients: [item('zorbalex', 'unknown'), item('Whey', 'benign', ['en:milk'])] })
+    expect(deriveVerdict(p, lactose).rule).toMatch(/lactose intolerance/i)
+  })
+
+  it('a readable product without the trigger stays Safe', () => {
+    expect(deriveVerdict(product({ ingredients: [item('Salt', 'benign')] }), lactose).verdict).toBe('safe')
   })
 })
