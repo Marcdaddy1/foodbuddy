@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { Session } from '@supabase/supabase-js'
 import { supabase } from '../lib/supabase'
+import { flushProfile } from '../lib/profile-sync'
 
 export interface AuthState {
   session: Session | null
@@ -49,7 +50,9 @@ export function useAuth(): AuthState {
     loading,
     isConfigured: supabase !== null,
     signOut: async () => {
-      if (supabase) await supabase.auth.signOut()
+      if (!supabase) return
+      await flushProfile()
+      await supabase.auth.signOut()
     },
   }
 }

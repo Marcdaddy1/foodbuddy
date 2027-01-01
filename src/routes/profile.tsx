@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { createFileRoute, Link, useNavigate } from '@tanstack/react-router'
 import { Plus, X, LogIn, ChevronRight, Download, Trash2 } from 'lucide-react'
 import { DeleteAccountDialog } from '../components/DeleteAccountDialog'
+import { ProfileSyncCard } from '../components/ProfileSyncCard'
 import { downloadJson, exportMyData } from '../lib/account'
 import {
   ALLERGEN_OPTIONS,
@@ -111,9 +112,12 @@ function ProfileScreen() {
       <header>
         <h1 className="text-2xl font-bold text-ink">Profile</h1>
         <p className="mt-0.5 text-sm text-ink-muted">
-          Your dietary profile drives every verdict. Stored on this device; never sent to analytics.
+          Your dietary profile drives every verdict. Kept on this phone, and in your account only
+          if you choose. Never sent to analytics.
         </p>
       </header>
+
+      <ProfileSyncCard />
 
       <SectionCard
         title="Allergies"

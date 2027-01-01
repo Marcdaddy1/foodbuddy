@@ -7,7 +7,11 @@
  * never sent anywhere, never attached to a telemetry event.
  */
 import { supabase } from './supabase'
-import { DIETARY_PROFILE_STORAGE_KEY } from '../stores/dietary-profile'
+import {
+  DIETARY_PROFILE_STORAGE_KEY,
+  pickProfile,
+  useDietaryProfileStore,
+} from '../stores/dietary-profile'
 
 export type AccountActionResult =
   | { ok: true }
@@ -19,6 +23,8 @@ export type AccountActionResult =
  * allergy profile sitting in localStorage for the next person to use the phone.
  */
 export function clearLocalPersonalData(): void {
+  // Memory first: the store writes itself back to storage on its next change.
+  useDietaryProfileStore.getState().reset()
   try {
     localStorage.removeItem(DIETARY_PROFILE_STORAGE_KEY)
   } catch {
@@ -38,6 +44,7 @@ export async function deleteAccount(): Promise<AccountActionResult> {
     return { ok: false, message: 'Not connected to the server. Try again later.' }
   }
 
+  let userId: string
   try {
     const {
       data: { session },
@@ -45,6 +52,7 @@ export async function deleteAccount(): Promise<AccountActionResult> {
     if (!session) {
       return { ok: false, message: 'You are not signed in.' }
     }
+    userId = session.user.id
 
     const { error } = await supabase.functions.invoke('delete-account', {
       method: 'POST',
@@ -67,29 +75,26 @@ export async function deleteAccount(): Promise<AccountActionResult> {
 
   // The account is gone; the local session is now invalid regardless of whether
   // signOut() can reach the server, so failures here are not worth surfacing.
-  clearLocalPersonalData()
+  if (!deviceProfileBelongsToAnother(userId)) clearLocalPersonalData()
   await supabase.auth.signOut().catch(() => undefined)
 
   return { ok: true }
 }
 
-/** Reads the device-local dietary profile for inclusion in a data export. */
-function readLocalDietaryProfile(): unknown {
-  try {
-    const raw = localStorage.getItem(DIETARY_PROFILE_STORAGE_KEY)
-    if (!raw) return null
-    const parsed = JSON.parse(raw) as { state?: unknown }
-    return parsed.state ?? null
-  } catch {
-    return null
-  }
+/** On a shared phone the stored profile can be someone else's. */
+function deviceProfileBelongsToAnother(userId: string): boolean {
+  const { ownerId } = useDietaryProfileStore.getState().sync
+  return ownerId !== null && ownerId !== userId
 }
 
 export interface ExportedData {
   exportedAt: string
   account: { id: string; email: string | null }
   profile: unknown
+  /** The copy saved to the account. null when the user has not agreed to save. */
   dietaryProfile: unknown
+  /** The copy on this phone, which may hold edits not saved yet. */
+  dietaryProfileOnThisDevice: unknown
   scanHistory: unknown[]
   favorites: unknown[]
   lists: unknown[]
@@ -125,10 +130,18 @@ export async function exportMyData(): Promise<
       supabase.from('lists').select('*'),
     ])
 
+    // A failed query must not turn into "you have none of this" in a legal export.
+    if ([profile, dietary, history, favorites, lists].some((r) => r.error)) {
+      return { ok: false, message: 'Could not build your export. Try again.' }
+    }
+
     const listIds = (lists.data ?? []).map((l) => l.id)
     const listItems = listIds.length
       ? await supabase.from('list_items').select('*').in('list_id', listIds)
-      : { data: [] as unknown[] }
+      : { data: [] as unknown[], error: null }
+    if (listItems.error) {
+      return { ok: false, message: 'Could not build your export. Try again.' }
+    }
 
     return {
       ok: true,
@@ -136,11 +149,12 @@ export async function exportMyData(): Promise<
         exportedAt: new Date().toISOString(),
         account: { id: userId, email: session.user.email ?? null },
         profile: profile.data ?? null,
-        // The dietary profile currently lives in localStorage, not in the
-        // `dietary_profiles` table (server sync lands in Phase 2). Reading only
-        // the table made the export silently omit the most sensitive category
-        // it claims to cover, which would not satisfy GDPR Art. 20.
-        dietaryProfile: dietary.data ?? readLocalDietaryProfile(),
+        // Both copies: saving to the account is optional, so the table alone
+        // could silently omit the most sensitive category this export covers.
+        dietaryProfile: dietary.data ?? null,
+        dietaryProfileOnThisDevice: deviceProfileBelongsToAnother(userId)
+          ? null
+          : pickProfile(useDietaryProfileStore.getState()),
         scanHistory: history.data ?? [],
         favorites: favorites.data ?? [],
         lists: lists.data ?? [],

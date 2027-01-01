@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
@@ -11,6 +11,7 @@ import {
 } from '@tanstack/react-router'
 import { ProductVerdictScreen } from './ProductVerdictScreen'
 import { useDietaryProfileStore } from '../stores/dietary-profile'
+import { useProfileSyncStore, type ProfileSyncStatus } from '../lib/profile-sync'
 import { OFF_NOT_FOUND, OFF_NUTELLA } from '../lib/off/__fixtures__/off-fixtures'
 import type { ProductRow } from '../lib/off'
 
@@ -98,12 +99,8 @@ describe('ProductVerdictScreen', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     vi.stubGlobal('fetch', fetchMock)
-    useDietaryProfileStore.setState({
-      allergies: [],
-      intolerances: [],
-      dietPatterns: [],
-      customAvoid: [],
-    })
+    useDietaryProfileStore.getState().reset()
+    useProfileSyncStore.setState({ status: 'signed-out', userId: null, confirmedFor: null })
     // Default: no cache row, signed out, cache write succeeds.
     mocks.maybeSingle.mockResolvedValue({ data: null, error: null })
     mocks.invoke.mockResolvedValue({ data: { ok: true }, error: null })
@@ -212,4 +209,64 @@ describe('ProductVerdictScreen', () => {
     ).toBeInTheDocument()
     expect(screen.getByText(/showing cached data/i)).toBeInTheDocument()
   }, 10_000)
+
+  describe('when the dietary profile may be incomplete', () => {
+    const SESSION = { data: { session: { user: { id: 'user-1', email: 'a@b.test' } } } }
+
+    function signedIn(status: ProfileSyncStatus, confirmedFor: string | null) {
+      mocks.getSession.mockResolvedValue(SESSION)
+      useProfileSyncStore.setState({ status, userId: 'user-1', confirmedFor })
+    }
+
+    it('never says Safe when the stored profile could not be read', async () => {
+      useDietaryProfileStore.setState({ hydration: 'failed' })
+      renderVerdict('3017620422003')
+      expect(await screen.findByRole('alert')).toHaveTextContent(/couldn't load your dietary profile/i)
+      expect(screen.queryByText(/safe for you/i)).not.toBeInTheDocument()
+      expect(screen.getByText(/could not check this against your allergies/i)).toBeInTheDocument()
+    })
+
+    it('never says Safe on a new phone that could not reach the account', async () => {
+      signedIn('error', null)
+      renderVerdict('3017620422003')
+      expect(await screen.findByRole('alert')).toHaveTextContent(/saved allergies/i)
+      expect(screen.queryByText(/safe for you/i)).not.toBeInTheDocument()
+    })
+
+    it('keeps a known Avoid while the account is unreachable', async () => {
+      signedIn('error', null)
+      useDietaryProfileStore.setState({ allergies: [{ tag: 'en:milk', severity: 'severe' }] })
+      renderVerdict('3017620422003')
+      expect(await screen.findByText('Contains milk — your allergy')).toBeInTheDocument()
+    })
+
+    it('does not nag when offline with the user\'s own profile on the phone', async () => {
+      signedIn('error', null)
+      useDietaryProfileStore.setState({
+        sync: { ownerId: 'user-1', dirty: false, baseUpdatedAt: 'x' },
+      })
+      renderVerdict('3017620422003')
+      expect(await screen.findByText(/safe for you/i)).toBeInTheDocument()
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    })
+
+    it('does not write history until the saved profile has been checked', async () => {
+      signedIn('checking', null)
+      renderVerdict('3017620422003')
+      await screen.findByRole('heading', { name: 'Nutella' })
+      expect(mocks.insert).not.toHaveBeenCalled()
+
+      useDietaryProfileStore.setState({ allergies: [{ tag: 'en:milk', severity: 'severe' }] })
+      useProfileSyncStore.setState({ status: 'saved', confirmedFor: 'user-1' })
+      await waitFor(() => expect(mocks.insert).toHaveBeenCalledTimes(1))
+      expect(mocks.insert.mock.calls[0][0]).toMatchObject({ verdict: 'avoid' })
+    })
+
+    it('records the scan without a verdict when allergies are unknown', async () => {
+      signedIn('error', null)
+      renderVerdict('3017620422003')
+      await waitFor(() => expect(mocks.insert).toHaveBeenCalledTimes(1))
+      expect(mocks.insert.mock.calls[0][0]).toMatchObject({ verdict: null })
+    })
+  })
 })

@@ -300,14 +300,54 @@ export function deriveVerdict(product: VerdictProduct, profile: VerdictInput): V
  */
 export type ProfileHydration = 'pending' | 'ready' | 'failed'
 
+/**
+ * Where this device's profile stands relative to the account it is saved to.
+ * Persisted together with the profile so the two can never disagree.
+ */
+export interface ProfileSyncMeta {
+  /** Account this profile belongs to. null = only ever lived on this device. */
+  ownerId: string | null
+  /** True when there are edits the account has not received yet. */
+  dirty: boolean
+  /** `updated_at` of the account copy the local edits were made on top of. */
+  baseUpdatedAt: string | null
+}
+
+const NO_SYNC: ProfileSyncMeta = { ownerId: null, dirty: false, baseUpdatedAt: null }
+
+const EMPTY_PROFILE: VerdictInput = {
+  allergies: [],
+  intolerances: [],
+  dietPatterns: [],
+  customAvoid: [],
+}
+
 interface DietaryProfileState extends VerdictInput {
   hydration: ProfileHydration
+  sync: ProfileSyncMeta
+  /** Counts user edits, so a save can tell if anything changed mid-flight. */
+  revision: number
   toggleAllergy: (tag: string) => void
   setAllergySeverity: (tag: string, severity: AllergySeverity) => void
   toggleIntolerance: (id: string) => void
   toggleDietPattern: (id: string) => void
   addCustomAvoid: (term: string) => void
   removeCustomAvoid: (term: string) => void
+  /** The user has looked at a profile that failed to load and says it is right. */
+  confirmReviewed: () => void
+  /** Replace the profile with a copy from the account. Not a user edit. */
+  adopt: (profile: VerdictInput, sync: ProfileSyncMeta) => void
+  /** Update account bookkeeping only. */
+  setSync: (patch: Partial<ProfileSyncMeta>) => void
+  /** Forget everything on this device. */
+  reset: () => void
+}
+
+/** What is written to localStorage. */
+interface PersistedProfile extends VerdictInput {
+  sync: ProfileSyncMeta
+  /** An earlier load failed and the user has not reviewed the profile since. */
+  needsReview: boolean
 }
 
 /**
@@ -320,10 +360,13 @@ function sanitizeProfile(raw: Partial<VerdictInput> | undefined): VerdictInput {
     Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []
   return {
     allergies: Array.isArray(raw?.allergies)
-      ? raw.allergies.filter(
-          (a): a is AllergyEntry =>
-            !!a && typeof a === 'object' && typeof (a as AllergyEntry).tag === 'string',
-        )
+      ? raw.allergies
+          .filter(
+            (a): a is AllergyEntry =>
+              !!a && typeof a === 'object' && typeof (a as AllergyEntry).tag === 'string',
+          )
+          // An unrecognised severity is treated as the strictest one.
+          .map((a) => (SEVERITIES.includes(a.severity) ? a : { ...a, severity: 'severe' as const }))
       : [],
     intolerances: strings(raw?.intolerances),
     dietPatterns: strings(raw?.dietPatterns),
@@ -331,85 +374,133 @@ function sanitizeProfile(raw: Partial<VerdictInput> | undefined): VerdictInput {
   }
 }
 
+function sanitizeSync(raw: Partial<ProfileSyncMeta> | undefined): ProfileSyncMeta {
+  if (typeof raw?.ownerId !== 'string') return NO_SYNC
+  return {
+    ownerId: raw.ownerId,
+    dirty: raw.dirty === true,
+    baseUpdatedAt: typeof raw.baseUpdatedAt === 'string' ? raw.baseUpdatedAt : null,
+  }
+}
+
+/** The profile fields alone, without store actions or bookkeeping. */
+export function pickProfile(s: VerdictInput): VerdictInput {
+  return {
+    allergies: s.allergies,
+    intolerances: s.intolerances,
+    dietPatterns: s.dietPatterns,
+    customAvoid: s.customAvoid,
+  }
+}
+
 export const DIETARY_PROFILE_STORAGE_KEY = 'foodbuddy-dietary-profile'
 
 export const useDietaryProfileStore = create<DietaryProfileState>()(
   persist(
-    (set) => ({
-      hydration: 'pending' as ProfileHydration,
-      allergies: [],
-      intolerances: [],
-      dietPatterns: [],
-      customAvoid: [],
-
-      toggleAllergy: (tag) =>
-        set((s) => ({
-          allergies: s.allergies.some((a) => a.tag === tag)
-            ? s.allergies.filter((a) => a.tag !== tag)
-            : [...s.allergies, { tag, severity: 'moderate' as const }],
-        })),
-
-      setAllergySeverity: (tag, severity) =>
-        set((s) => ({
-          allergies: s.allergies.map((a) => (a.tag === tag ? { ...a, severity } : a)),
-        })),
-
-      toggleIntolerance: (id) =>
-        set((s) => ({
-          intolerances: s.intolerances.includes(id)
-            ? s.intolerances.filter((x) => x !== id)
-            : [...s.intolerances, id],
-        })),
-
-      toggleDietPattern: (id) =>
-        set((s) => ({
-          dietPatterns: s.dietPatterns.includes(id)
-            ? s.dietPatterns.filter((x) => x !== id)
-            : [...s.dietPatterns, id],
-        })),
-
-      addCustomAvoid: (term) =>
+    (set) => {
+      /** Every user edit goes through here, so none can miss being saved. */
+      const edit = (change: (s: DietaryProfileState) => Partial<VerdictInput> | null) =>
         set((s) => {
-          const clean = term.trim()
-          if (!clean || s.customAvoid.some((t) => t.toLowerCase() === clean.toLowerCase())) {
-            return s
+          const next = change(s)
+          if (!next) return s
+          return {
+            ...next,
+            revision: s.revision + 1,
+            sync: s.sync.ownerId ? { ...s.sync, dirty: true } : s.sync,
           }
-          return { customAvoid: [...s.customAvoid, clean] }
-        }),
+        })
+      const toggled = (list: string[], id: string) =>
+        list.includes(id) ? list.filter((x) => x !== id) : [...list, id]
 
-      removeCustomAvoid: (term) =>
-        set((s) => ({ customAvoid: s.customAvoid.filter((t) => t !== term) })),
-    }),
+      return {
+        hydration: 'pending' as ProfileHydration,
+        sync: NO_SYNC,
+        revision: 0,
+        ...EMPTY_PROFILE,
+
+        toggleAllergy: (tag) =>
+          edit((s) => ({
+            allergies: s.allergies.some((a) => a.tag === tag)
+              ? s.allergies.filter((a) => a.tag !== tag)
+              : [...s.allergies, { tag, severity: 'moderate' as const }],
+          })),
+
+        setAllergySeverity: (tag, severity) =>
+          edit((s) => ({
+            allergies: s.allergies.map((a) => (a.tag === tag ? { ...a, severity } : a)),
+          })),
+
+        toggleIntolerance: (id) => edit((s) => ({ intolerances: toggled(s.intolerances, id) })),
+
+        toggleDietPattern: (id) => edit((s) => ({ dietPatterns: toggled(s.dietPatterns, id) })),
+
+        addCustomAvoid: (term) =>
+          edit((s) => {
+            const clean = term.trim()
+            if (!clean || s.customAvoid.some((t) => t.toLowerCase() === clean.toLowerCase())) {
+              return null
+            }
+            return { customAvoid: [...s.customAvoid, clean] }
+          }),
+
+        removeCustomAvoid: (term) =>
+          edit((s) => ({ customAvoid: s.customAvoid.filter((t) => t !== term) })),
+
+        confirmReviewed: () => set({ hydration: 'ready' }),
+
+        adopt: (profile, sync) =>
+          set({ ...sanitizeProfile(profile), sync, hydration: 'ready' }),
+
+        setSync: (patch) => set((s) => ({ sync: { ...s.sync, ...patch } })),
+
+        reset: () => set({ ...EMPTY_PROFILE, sync: NO_SYNC, hydration: 'ready' }),
+      }
+    },
     {
       name: DIETARY_PROFILE_STORAGE_KEY,
       version: 1,
 
       // Only persist data, never the actions or the hydration flag — a stored
       // `hydration: 'ready'` would defeat the whole point on the next boot.
-      partialize: (s) => ({
-        allergies: s.allergies,
-        intolerances: s.intolerances,
-        dietPatterns: s.dietPatterns,
-        customAvoid: s.customAvoid,
+      //
+      // `needsReview` IS stored. Setting `hydration: 'failed'` makes persist
+      // overwrite the corrupt value with a valid empty profile, so without it
+      // the warning showed once and the next launch read "no allergies".
+      partialize: (s): PersistedProfile => ({
+        ...pickProfile(s),
+        sync: s.sync,
+        needsReview: s.hydration === 'failed',
       }),
 
       // Without a migrate fn, zustand DISCARDS state whose version differs and
       // silently continues with an empty profile. For allergy data that is a
       // safety failure, so every shape is repaired rather than dropped.
-      migrate: (persisted) => sanitizeProfile(persisted as Partial<VerdictInput>),
+      migrate: (persisted) => {
+        const raw = persisted as Partial<PersistedProfile> | undefined
+        return {
+          ...sanitizeProfile(raw),
+          sync: sanitizeSync(raw?.sync),
+          needsReview: raw?.needsReview === true,
+        }
+      },
 
       onRehydrateStorage: () => (state, error) => {
         // Rehydration runs synchronously inside create(), so the store const is
         // still in its temporal dead zone here — touching it directly throws a
         // ReferenceError that zustand swallows, and the status silently never
         // updates. Defer past creation.
+        const stored = state as (DietaryProfileState & Partial<PersistedProfile>) | undefined
         const next: Partial<DietaryProfileState> =
-          error || !state
+          error || !stored
             ? // Corrupt/unreadable storage. Surface it — never pretend the user
               // simply has no allergies, because an empty profile makes every
               // product read "Safe for you".
               { hydration: 'failed' }
-            : { hydration: 'ready', ...sanitizeProfile(state) }
+            : {
+                hydration: stored.needsReview === true ? 'failed' : 'ready',
+                ...sanitizeProfile(stored),
+                sync: sanitizeSync(stored.sync),
+              }
         queueMicrotask(() => useDietaryProfileStore.setState(next))
       },
     },
