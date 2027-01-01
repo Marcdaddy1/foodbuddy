@@ -108,6 +108,7 @@ const ALIASES: Readonly<Record<string, CanonicalAllergen>> = {
   fish: 'en:fish', anchovy: 'en:fish', anchovies: 'en:fish', cod: 'en:fish',
   salmon: 'en:fish', tuna: 'en:fish', surimi: 'en:fish', bonito: 'en:fish',
   caviar: 'en:fish', 'worcestershire-sauce': 'en:fish',
+  'worcester-sauce': 'en:fish',
   poisson: 'en:fish', fisch: 'en:fish', pescado: 'en:fish', pesce: 'en:fish',
   vis: 'en:fish', peixe: 'en:fish',
 
@@ -145,7 +146,7 @@ const ALIASES: Readonly<Record<string, CanonicalAllergen>> = {
   'sesame-seed': 'en:sesame-seeds', tahini: 'en:sesame-seeds',
   halva: 'en:sesame-seeds', 'gingelly-oil': 'en:sesame-seeds',
   'benne-seed': 'en:sesame-seeds',
-  sesam: 'en:sesame-seeds', sesamo: 'en:sesame-seeds', sesamo_it: 'en:sesame-seeds',
+  sesam: 'en:sesame-seeds', sesamo: 'en:sesame-seeds',
 
   // --- sulphites ----------------------------------------------------------
   sulphites: 'en:sulphur-dioxide-and-sulphites',
@@ -165,11 +166,23 @@ const ALIASES: Readonly<Record<string, CanonicalAllergen>> = {
   altramuces: 'en:lupin',
 }
 
+/** Every word the app knows as an allergen. Exported so tests can cover them all. */
+export const ALLERGEN_WORDS: readonly string[] = Object.keys(ALIASES)
+
+/** Lowercases and folds accents, so `blé`, `œufs` and `nüsse` match their plain keys. */
+function fold(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/œ/g, 'oe')
+    .replace(/ß/g, 'ss')
+    .replace(/ø/g, 'o')
+    .normalize('NFD')
+    .replace(/\p{M}/gu, '')
+}
+
 /** Strips an OFF locale prefix (`fr:`, `en:`, `xx-xx:`) and normalises spacing. */
 function stripLocale(tag: string): string {
-  return tag
-    .trim()
-    .toLowerCase()
+  return fold(tag.trim())
     .replace(/^[a-z]{2,3}(-[a-z]{2,4})?:/, '')
     .replace(/[_\s]+/g, '-')
     .replace(/^-+|-+$/g, '')
@@ -216,4 +229,41 @@ export function canonicalAllergenSet(tags: readonly string[]): {
     else if (tag.trim()) unresolved.push(tag)
   }
   return { resolved, unresolved }
+}
+
+/**
+ * English dairy words with many plant-based lookalikes (cocoa butter, oat milk,
+ * cream of tartar). The guarded patterns in off/normalize.ts own these.
+ */
+const GUARDED_ELSEWHERE = new Set(['milk', 'milks', 'butter', 'cream', 'cheese', 'yoghurt', 'yogurt'])
+
+/** Phrases where a listed word does not mean the allergen: plant milks, buckwheat, whole grains. */
+const LOOKALIKE_RE =
+  /(?<![a-z])(?:non-dairy|dairy-free|grano-saraceno|trigo-sarraceno|en-grano|(?:latte|leche|leite)(?=-(?:di|de)-(?:cocco|coco|mandorl|almendra|amendoa|soia|soja|riso|arroz|avena|aveia)))(?![a-z])/g
+
+const LONGEST_ALIAS = Math.max(...ALLERGEN_WORDS.map((w) => w.split('-').length))
+
+/**
+ * Finds listed allergen words inside free ingredient text or an OFF ingredient
+ * id, matching whole words only ("Organic marzipan (4%)" -> nuts).
+ */
+export function allergensInText(text: string): CanonicalAllergen[] {
+  const words = fold(text)
+    .replace(/(?<![a-z])[a-z]{2,3}:/g, ' ')
+    .replace(/[^a-z]+/g, '-')
+    .replace(LOOKALIKE_RE, '')
+    .split('-')
+    .filter(Boolean)
+
+  const found = new Set<CanonicalAllergen>()
+  for (let start = 0; start < words.length; start++) {
+    for (let size = 1; size <= LONGEST_ALIAS && start + size <= words.length; size++) {
+      const phrase = words.slice(start, start + size).join('-')
+      if (GUARDED_ELSEWHERE.has(phrase)) continue
+      // Short words get no plural guess: German "Eis" (ice) is not "ei" (egg).
+      const group = phrase.length > 4 ? canonicalAllergen(phrase) : ALIASES[phrase]
+      if (group) found.add(group)
+    }
+  }
+  return [...found]
 }
