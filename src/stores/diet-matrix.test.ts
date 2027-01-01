@@ -78,7 +78,7 @@ describe('diet matrix — the four reported false Safes', () => {
   it('sweets with 60 g of sugar are Caution for low sugar', () => {
     expect(verdict(sweet(60), 'low-sugar')).toEqual({
       verdict: 'caution',
-      rule: 'High in sugar (60 g per 100 g) — not low sugar',
+      rule: 'Sugar is 60 g per 100 g — over the 5 g low sugar limit',
     })
   })
 })
@@ -441,20 +441,36 @@ describe('diet matrix — nothing is lost between the label and the check', () =
 })
 
 describe('diet matrix — low sugar', () => {
+  const SOLID = ['en:snacks']
+  const DRINK = ['en:beverages']
+
+  // The legal "low sugars" limits: 5 g per 100 g solid, 2.5 g per 100 ml liquid.
   it.each([
-    [22.5, ['en:snacks'], 'safe'],
-    [22.6, ['en:snacks'], 'caution'],
-    [0, ['en:snacks'], 'safe'],
-    [8, ['en:beverages'], 'safe'],
-    [10.6, ['en:beverages'], 'caution'],
+    [0, SOLID, 'safe'],
+    [4.99, SOLID, 'safe'],
+    [5, SOLID, 'safe'],
+    [5.01, SOLID, 'caution'],
+    [6, SOLID, 'caution'],
+    [22.5, SOLID, 'caution'], // "not high" for the health score, but not low either
+    [0, DRINK, 'safe'],
+    [2.49, DRINK, 'safe'],
+    [2.5, DRINK, 'safe'],
+    [2.51, DRINK, 'caution'],
+    [5, DRINK, 'caution'],
+    [8, DRINK, 'caution'],
   ])('%s g in %s -> %s', (sugars, categories, expected) => {
     expect(verdict(sweet(sugars, categories), 'low-sugar').verdict).toBe(expected)
   })
 
-  it('talks about ml for drinks', () => {
-    expect(verdict(sweet(10.6, ['en:sodas']), 'low-sugar').rule).toBe(
-      'High in sugar (10.6 g per 100 ml) — not low sugar',
-    )
+  it.each([
+    [6, SOLID, 'Sugar is 6 g per 100 g — over the 5 g low sugar limit'],
+    [5.01, SOLID, 'Sugar is 5.01 g per 100 g — over the 5 g low sugar limit'],
+    [5.0312345, SOLID, 'Sugar is 5.03 g per 100 g — over the 5 g low sugar limit'],
+    [5.0001, SOLID, 'Sugar is just over 5 g per 100 g — over the 5 g low sugar limit'],
+    [10.6, ['en:sodas'], 'Sugar is 10.6 g per 100 ml — over the 2.5 g low sugar limit for drinks'],
+    [2.51, DRINK, 'Sugar is 2.51 g per 100 ml — over the 2.5 g low sugar limit for drinks'],
+  ])('%s g in %s says the figure and the limit', (sugars, categories, rule) => {
+    expect(verdict(sweet(sugars, categories), 'low-sugar').rule).toBe(rule)
   })
 
   it.each([undefined, null, 'not-a-number', -3, 560])('sugar figure %s is Caution', (sugars) => {
@@ -463,22 +479,49 @@ describe('diet matrix — low sugar', () => {
     expect(result.rule).toMatch(/sugar figure/)
   })
 
-  it('a product of unknown type is held to the drink limit', () => {
-    expect(verdict(sweet(10.6, []), 'low-sugar').verdict).toBe('caution')
-    expect(verdict(sweet(5, []), 'low-sugar').verdict).toBe('safe')
+  it.each([
+    ['no categories', []],
+    ['only umbrella categories', ['en:plant-based-foods-and-beverages', 'en:plant-based-foods']],
+    ['only unrecognised categories', ['en:Diepvries', 'xx:something']],
+    ['a drink word the score does not know', ['fr:boissons-au-the']],
+    ['accents', ['de:erfrischungsgetränke']],
+    ['a drink word next to a food category', ['en:snacks', 'en:protein-shakes']],
+    ['soup, which the law may count as a liquid', ['en:meals', 'en:soups', 'en:tomato-soups']],
+  ])('may be a liquid (%s): 5 g limit never gives Safe', (_why, categories) => {
+    const at = (sugars: number) => verdict(sweet(sugars, categories), 'low-sugar')
+    expect(at(2.49).verdict).toBe('safe')
+    expect(at(2.5).verdict).toBe('safe')
+    for (const sugars of [2.51, 4, 5]) {
+      expect(at(sugars)).toEqual({
+        verdict: 'caution',
+        rule: `Sugar is ${sugars} g per 100 g — over the 2.5 g low sugar limit if this counts as a drink or other liquid`,
+      })
+    }
+    expect(at(5.01).rule).toBe('Sugar is 5.01 g per 100 g — over the 5 g low sugar limit')
+  })
+
+  it('a product row from the cache with no categories is held to the drink limit too', () => {
+    const row = (sugars_100g: number) => cached('Water', { nutriments: { sugars_100g } as ProductRow['nutriments'] })
+    expect(verdict(row(4), 'low-sugar').verdict).toBe('caution')
+    expect(verdict(row(2.5), 'low-sugar').verdict).toBe('safe')
+  })
+
+  it('bread tagged "plant-based foods and beverages" is still a solid', () => {
+    const bread = ['en:plant-based-foods-and-beverages', 'en:plant-based-foods', 'en:breads']
+    expect(verdict(sweet(4.2, bread), 'low-sugar').verdict).toBe('safe')
   })
 
   it('an animal-free product is not low sugar by accident, and the reverse', () => {
     const p = live({ ingredients: [{ id: 'en:sugar', text: 'Sugar' }], nutriments: { sugars_100g: 100 } })
     expect(verdict(p, 'vegan').verdict).toBe('safe')
-    expect(verdict(p, 'vegan', 'low-sugar').rule).toMatch(/High in sugar/)
+    expect(verdict(p, 'vegan', 'low-sugar').rule).toMatch(/^Sugar is .* low sugar limit$/)
   })
 })
 
 describe('diet matrix — how reasons combine', () => {
   it('a definite conflict is shown before "could not check"', () => {
     const p = live({ nutriments: { sugars_100g: 60 }, categories_tags: ['en:snacks'] })
-    expect(verdict(p, 'vegan', 'low-sugar').rule).toMatch(/High in sugar/)
+    expect(verdict(p, 'vegan', 'low-sugar').rule).toMatch(/^Sugar is .* low sugar limit$/)
   })
 
   it('never outranks an allergy', () => {
@@ -500,7 +543,7 @@ describe('diet matrix — real entries already in the repo', () => {
     expect(verdict(p, 'vegan').rule).toMatch(/milk.*not vegan/i)
     expect(verdict(p, 'vegetarian').verdict).toBe('safe')
     expect(verdict(p, 'pescatarian').verdict).toBe('safe')
-    expect(verdict(p, 'low-sugar').rule).toBe('High in sugar (56.3 g per 100 g) — not low sugar')
+    expect(verdict(p, 'low-sugar').rule).toBe('Sugar is 56.3 g per 100 g — over the 5 g low sugar limit')
   })
 
   it.each(DIET_PATTERN_OPTIONS.map((o) => o.id))('the two patchy entries are Caution for %s', (diet) => {
@@ -522,7 +565,7 @@ describe('diet matrix — real entries already in the repo', () => {
     })
   })
 
-  it('50 popular products: low sugar agrees with the score, and no list is never Safe', () => {
+  it('50 popular products: never Safe over the limit or when the score says high, and no list is never Safe', () => {
     const { products } = JSON.parse(
       readFileSync('src/lib/scoring/__fixtures__/off-popular-products.json', 'utf-8'),
     ) as { products: Record<string, unknown>[] }
@@ -531,9 +574,9 @@ describe('diet matrix — real entries already in the repo', () => {
       const p = live(raw)
       const high = scoreProduct(normalizedToScoringInput(p)).flags.some((f) => f.tag === 'high-sugar')
       const result = verdict(p, 'low-sugar')
-      if (high) expect(result.rule, p.name).toMatch(/^High in sugar/)
-      else if (p.nutriments.sugars === null) expect(result.verdict, p.name).toBe('caution')
-      else expect(result.rule, p.name).not.toMatch(/^High in sugar/)
+      const { sugars } = p.nutriments
+      if (high || sugars === null || sugars > 5) expect(result.verdict, p.name).toBe('caution')
+      else if (sugars <= 2.5) expect(result.verdict, p.name).toBe('safe')
       if (p.ingredients.length === 0) {
         for (const diet of ANIMAL_DIETS) expect(verdict(p, diet).verdict, p.name).toBe('caution')
       }

@@ -19,8 +19,7 @@
  */
 import type { RiskClass } from './off/types'
 import { allergensInText, canonicalAllergen, fold, type CanonicalAllergen } from './allergens'
-import { isBeverage } from './scoring/categories'
-import { NUTRIENT_FLAG_THRESHOLDS } from './scoring/bands'
+import { isBeverage, normalizeCategoryTag } from './scoring/categories'
 
 /* ---------------------------------------------------------------------------
  * Public shapes
@@ -771,9 +770,46 @@ function checkAnimalDiet(
  * ------------------------------------------------------------------------- */
 
 /**
- * Uses the same "High sugar" cut-offs as the health score, so the verdict and
- * the score can never disagree about the same product.
+ * The legal "low sugars" limits: at most 5 g per 100 g for solids, 2.5 g per
+ * 100 ml for liquids (Annex to Regulation (EC) No 1924/2006). Deliberately much
+ * lower than the health score's "High sugar" flag: not high is not the same as low.
  */
+const LOW_SUGAR_LIMIT = { solid: 5, liquid: 2.5 } as const
+
+/** Categories that are only ever given to solid food. */
+const SOLID_CATEGORIES: ReadonlySet<string> = new Set(
+  `snacks sweet-snacks salty-snacks crisps appetizers biscuits biscuits-and-cakes biscuits-and-crackers cakes
+  pastries confectioneries candies chocolates breads cereals-and-potatoes cereals-and-their-products
+  breakfast-cereals pastas pastas-and-dumplings pasta-dishes noodles rices meals pizzas sandwiches cheeses
+  yogurts skyrs desserts dairy-desserts meats meats-and-their-products meat-alternatives seafood fishes
+  fishes-and-their-products eggs nuts nuts-and-their-products seeds legumes vegetables prepared-vegetables
+  canned-vegetables frozen-vegetables fruits dried-fruits canned-fruits prepared-salads spreads sweet-spreads`.split(
+    /\s+/,
+  ),
+)
+
+/** Words that suggest something pourable, in tags the score's drink list does not know. */
+const LIQUID_WORDS =
+  /beverage|drink|juice|smoothie|shake|boisson|getrank|getraenk|bebida|bevand|drank|napoj|soup|broth|bouillon|suppe|potage|veloute|sopa|zuppa|minestr|brodo|caldo|gazpacho|gaspacho/
+
+/**
+ * Solid needs positive proof. Soups count as unclear: the law says "liquids",
+ * not "drinks", and a chunky soup could be argued either way.
+ */
+function physicalForm(categories: ReadonlyArray<string>): 'solid' | 'liquid' | 'unclear' {
+  if (isBeverage(categories)) return 'liquid'
+  const tags = categories.map((tag) => fold(normalizeCategoryTag(tag)))
+  // "plant-based-foods-and-beverages" and friends are put on bread and pasta.
+  if (tags.some((tag) => LIQUID_WORDS.test(tag.replace(/foods-and-beverages$/, '')))) return 'unclear'
+  return tags.some((tag) => SOLID_CATEGORIES.has(tag)) ? 'solid' : 'unclear'
+}
+
+/** One decimal, or two, or "just over", so it never reads "5 g, over the 5 g limit". */
+function formatGrams(grams: number, limit: number): string {
+  const shown = [1, 2].map((digits) => Number(grams.toFixed(digits))).find((n) => n > limit)
+  return shown === undefined ? `just over ${limit} g` : `${shown} g`
+}
+
 function checkLowSugar(product: DietProduct): DietFinding | null {
   const sugars = product.nutriments?.sugars ?? product.nutriments?.sugars100g ?? null
   // More than 100 g in 100 g (or less than none) is a typing error, not data.
@@ -784,18 +820,25 @@ function checkLowSugar(product: DietProduct): DietFinding | null {
     }
   }
 
-  const categories = product.categories ?? []
-  const drink = isBeverage(categories)
-  const limit = drink ? NUTRIENT_FLAG_THRESHOLDS.beverage.sugars : NUTRIENT_FLAG_THRESHOLDS.solid.sugars
-  const amount = `${Math.round(sugars * 10) / 10} g per 100 ${drink ? 'ml' : 'g'}`
-  if (sugars > limit) {
-    return { kind: 'conflict', rule: `High in sugar (${amount}) — not low sugar` }
+  const form = physicalForm(product.categories ?? [])
+  const { solid, liquid } = LOW_SUGAR_LIMIT
+  if (form === 'liquid') {
+    if (sugars <= liquid) return null
+    return {
+      kind: 'conflict',
+      rule: `Sugar is ${formatGrams(sugars, liquid)} per 100 ml — over the ${liquid} g low sugar limit for drinks`,
+    }
   }
-  // Drinks have a stricter limit, and here we cannot tell if it is one.
-  if (categories.length === 0 && sugars > NUTRIENT_FLAG_THRESHOLDS.beverage.sugars) {
+  if (sugars > solid) {
+    return {
+      kind: 'conflict',
+      rule: `Sugar is ${formatGrams(sugars, solid)} per 100 g — over the ${solid} g low sugar limit`,
+    }
+  }
+  if (form === 'unclear' && sugars > liquid) {
     return {
       kind: 'unverified',
-      rule: `${amount} of sugar is high for a drink, and we can't tell if this is one — check it's low sugar`,
+      rule: `Sugar is ${formatGrams(sugars, liquid)} per 100 g — over the ${liquid} g low sugar limit if this counts as a drink or other liquid`,
     }
   }
   return null
