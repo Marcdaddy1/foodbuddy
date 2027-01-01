@@ -22,6 +22,8 @@ export interface NormalizedIngredient {
   riskClass: RiskClass
   /** Allergen taxonomy tags this ingredient maps to (e.g. ["en:milk"]). */
   allergenTags: string[]
+  /** True when OFF lists what this ingredient is made of (the filling in a pie). */
+  contentsListed?: boolean
 }
 
 export type ProductSource = 'off' | 'supabase-cache'

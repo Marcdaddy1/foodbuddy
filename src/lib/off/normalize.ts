@@ -9,7 +9,9 @@
 import { z } from 'zod'
 import type { NutrimentsPer100, ScoringInput } from '../scoring'
 import type { Tables } from '../database.types'
-import { allergensInText } from '../allergens'
+import { allergensNamedIn, tracesNamedIn, withoutAllergenWords } from '../allergen-scan'
+import { isUnderstood } from '../diet'
+import { withoutTraces } from '../label-text'
 import type { NormalizedIngredient, NormalizedProduct, RiskClass } from './types'
 
 /* ---------------------------------------------------------------------------
@@ -131,32 +133,6 @@ export function nutrimentsFromOff(raw: unknown): NutrimentsPer100 {
  * Ingredient classification (best-effort, conservative)
  * ------------------------------------------------------------------------- */
 
-/**
- * Keyword → allergen-tag map (EU 14 major allergens, OFF taxonomy tags).
- * Order matters: "peanut" must match before the generic nut keywords.
- */
-const ALLERGEN_KEYWORDS: ReadonlyArray<readonly [RegExp, string]> = [
-  [/peanut|arachide|groundnut/i, 'en:peanuts'],
-  [/hazelnut|almond|walnut|cashew|pistachio|pecan|macadamia|brazil.nut|tree.nut|\bnuss|noisette|\bnuts?\b/i, 'en:nuts'],
-  // Negative lookbehind keeps plant-based lookalikes out: cocoa/shea/nut butter,
-  // oat/almond/soy/coconut milk, butternut squash, cream of tartar.
-  [/(?<!cocoa )(?<!shea )(?<!peanut )(?<!nut )(?<!almond )butter(?!nut)|(?<!oat )(?<!almond )(?<!soy )(?<!soya )(?<!coconut )(?<!rice )(?<!plant )milk|lactose|whey|casein|cream(?! of tartar)\b|yogurt|yoghurt|cheese|milch|\blait\b/i, 'en:milk'],
-  // `blé` needs a LEADING boundary too: without it, /bl[eé]\b/ matched the tail
-  // of ordinary English words — "vegetable oil", "edible starch", and
-  // "soluble fibre" all flagged as gluten, which is alarm fatigue at scale.
-  [/wheat|gluten|barley|rye\b|spelt|semolina|kamut|malt\b|weizen|(?<![a-z])bl[eé](?![a-z])|durum|couscous|bulgur|seitan|farro|triticale|\boats?\b|\boatmeal\b/i, 'en:gluten'],
-  [/\bsoy\b|soya|soja|soybean|edamame|tofu/i, 'en:soybeans'],
-  [/\begg|albumin|œuf|\bei\b/i, 'en:eggs'],
-  [/crustacean|shrimp|prawn|crab\b|lobster|crayfish/i, 'en:crustaceans'],
-  [/mollus|mussel|oyster|squid|clam\b|scallop|snail/i, 'en:molluscs'],
-  [/\bfish|anchovy|tuna|salmon|cod\b|sardine/i, 'en:fish'],
-  [/celery|celeriac|c[eé]leri/i, 'en:celery'],
-  [/mustard|moutarde|senf/i, 'en:mustard'],
-  [/sesame|tahini/i, 'en:sesame-seeds'],
-  [/sulphite|sulfite|sulphur dioxide|sulfur dioxide|\be22[0-8]\b/i, 'en:sulphur-dioxide-and-sulphites'],
-  [/lupin/i, 'en:lupin'],
-]
-
 /** E-number or common additive-role words. */
 const ADDITIVE_RE =
   /\be\d{3}[a-z]?\b|emulsifier|stabili[sz]er|preservative|colou?r\b|colou?ring|acidity regulator|antioxidant|thickener|sweetener|raising agent|anti-caking|humectant|vanillin|aspartame|acesulfame|sucralose|nitrite|nitrate|phosphoric acid|caramel colou?r|glucose-fructose|high.fructose/i
@@ -165,14 +141,6 @@ const ADDITIVE_RE =
 const UNDISCLOSED_RE = /flavou?r|aroma|arome|spice extract|natural extract/i
 
 const CONTROVERSIAL_RE = /palm oil|palm fat|huile de palme|hydrogenated|shortening/i
-
-/**
- * Clearly benign staples — lets text-parsed ingredients (no OFF taxonomy id,
- * e.g. cached rows) avoid a false "unknown". Deliberately short: anything not
- * on it stays unknown (conservative).
- */
-const BENIGN_RE =
-  /^(sugar|cane sugar|water|carbonated water|salt|sea salt|cocoa|fat-reduced cocoa|cocoa powder|tomato(es)?( (paste|puree|concentrate))?|spirit vinegar|vinegar|garlic|onion|rice|potato(es)?|olive oil|sunflower oil|rapeseed oil|yeast|black pepper|paprika|lemon juice( concentrate)?|apple|banana|strawberr(y|ies))\b/i
 
 /** Grains, pulses and starches whose flour is naturally gluten-free. */
 const GLUTEN_FREE_FLOUR_SOURCE =
@@ -201,14 +169,6 @@ function isWheatFlour(name: string, offId: string | null): boolean {
   return /\bflours?\b/i.test(source.replace(NON_WHEAT_FLOUR_RE, ' '))
 }
 
-function matchAllergenTags(text: string): string[] {
-  const tags: string[] = []
-  for (const [re, tag] of ALLERGEN_KEYWORDS) {
-    if (re.test(text) && !tags.includes(tag)) tags.push(tag)
-  }
-  return tags
-}
-
 /**
  * Classify one ingredient. Conservative default: if OFF did NOT recognize the
  * ingredient (no taxonomy id) and no rule matches, it is "unknown" — which,
@@ -219,43 +179,90 @@ export function classifyIngredient(
   name: string,
   offId: string | null,
 ): { riskClass: RiskClass; allergenTags: string[] } {
-  const haystack = `${offId ?? ''} ${name}`
-  const allergenTags = matchAllergenTags(haystack)
-  if (allergenTags.length > 0) {
-    return { riskClass: 'allergen', allergenTags: withListedAllergens(allergenTags, name, offId) }
-  }
+  const found = new Set<string>([...allergensNamedIn(offId), ...allergensNamedIn(name)])
+  if (isWheatFlour(name, offId)) found.add('en:gluten')
+  const allergenTags = [...found]
 
-  const listed = withListedAllergens([], name, offId)
-  const { riskClass } = classifyNonAllergen(name, offId)
-  if (listed.length > 0) {
-    // Knowing one allergen in an unverified ingredient does not verify the
-    // rest: Worcestershire sauce is fish, but may hold gluten too. Keep it
-    // unknown so every OTHER declared allergy still gets a Caution.
-    return { riskClass: riskClass === 'unknown' ? 'unknown' : 'allergen', allergenTags: listed }
-  }
-  return { riskClass, allergenTags: [] }
+  const riskClass = classifyNonAllergen(name, offId)
+  if (allergenTags.length === 0) return { riskClass, allergenTags }
+  // Knowing one allergen in an unverified ingredient does not verify the rest:
+  // Worcestershire sauce is fish, but may hold gluten too. Keep it unknown so
+  // every OTHER declared allergy still gets a Caution.
+  return { riskClass: riskClass === 'unknown' ? 'unknown' : 'allergen', allergenTags }
 }
 
-/** Adds allergens found by the shared word list and the flour rule. */
-function withListedAllergens(tags: string[], name: string, offId: string | null): string[] {
-  const all = new Set<string>([...tags, ...allergensInText(offId ?? ''), ...allergensInText(name)])
-  if (isWheatFlour(name, offId)) all.add('en:gluten')
-  return [...all]
+function classifyNonAllergen(name: string, offId: string | null): RiskClass {
+  const haystack = `${offId ?? ''} ${name}`
+  if (UNDISCLOSED_RE.test(haystack) || isUnlistedRecipe(name)) return 'unknown'
+  // Without an OFF id the text is all we have, so all of it must be known.
+  if (!offId && !isRecognisedText(name)) return 'unknown'
+  if (ADDITIVE_RE.test(haystack)) return 'additive'
+  if (CONTROVERSIAL_RE.test(haystack)) return 'controversial'
+  return 'benign'
 }
 
-function classifyNonAllergen(name: string, offId: string | null): { riskClass: RiskClass } {
-  const haystack = `${offId ?? ''} ${name}`
-  if (UNDISCLOSED_RE.test(haystack)) return { riskClass: 'unknown' }
-  if (ADDITIVE_RE.test(haystack)) return { riskClass: 'additive' }
-  if (CONTROVERSIAL_RE.test(haystack)) return { riskClass: 'controversial' }
-  if (BENIGN_RE.test(name.trim())) return { riskClass: 'benign' }
-  return { riskClass: offId ? 'benign' : 'unknown' }
+/** Additives the diet word list does not cover. None of them is an allergen. */
+const ADDITIVE_WORDS_RE =
+  /\b(?:e\d{3,4}[a-z]?|diglycerides|monoglycerides|aspartame|acesulfame|sucralose|saccharin|neotame|vanillin|(?:poly|tri|pyro)phosphates?|silicon dioxide|titanium dioxide|propionate|erythorbate|lactate|gluconate|glucono[ -]delta[ -]lactone|inosinate|guanylate|glutamate|ribonucleotides?|ammonium|caffeine|taurine|(?:hydroxypropyl |carboxy|carboxymethyl )?methyl ?cellulose|carboxymethyl|polydextrose|gellan|konjac|carob|pantothenic|pyridoxine|cyanocobalamin|selenium)\b/gi
+
+/** Words that describe an ingredient without adding one. */
+const DESCRIPTION_WORDS_RE =
+  /\b(?:mono|di|disodium|monosodium|fatty|esters?|treatment|improvers?|anti|caking|firming|glazing|bulking|gooseberr(?:y|ies)|pasteuri[sz]ed|skimmed|skim|semi|homogenised|cow'?s?|goat'?s?|ewe'?s?|sheep'?s?|fermented|cultured?|cultures|live|active|inactive|full|medium|soft|hard|mature|skins?|on|boneless|fillets?|flaked?|pearl|british|english|irish|scottish|cornish|italian|french|spanish|greek|free|range|high|corn|cooking|unsalted|salted|unsweetened|sweetened|clarified|anhydrous)\b/gi
+
+/**
+ * Basic foods the diet word list does not cover: cocoa mass, and everyday words
+ * in the languages our labels arrive in. Accents are removed before matching.
+ */
+const BASIC_FOOD_RE =
+  /\b(?:(?:pate|masse|pasta) de cacao|pasta di cacao|cacaomassa|kakaomasse|(?:cocoa|cacao) (?:mass|solids|liquor)|sucre|zucker|suiker|azucar|zucchero|acucar|eau|wasser|agua|acqua|sel|salz|zout|pommes? de terre|kartoffeln?|aardappel(?:en)?|patate|reis|rijst|riz|riso|arroz|tomaten?|tomates|pomodor[oi]|huile d'?olive|huile de (?:colza|tournesol|palme)|rapsol|sonnenblumenol|chicory root|oligofructose|(?:niacin|riboflavin|thiamine?|vitamine?|folic acid) \(?[abcdek]\d{0,2}\)?|vitamine? [abcdek]\d{0,2}|carbon dioxide|carbonated|sustainable|select)\b/gi
+
+const withoutAccents = (text: string) => text.normalize('NFD').replace(/\p{M}/gu, '')
+
+/** Letters our word lists cannot read at all (Cyrillic, Greek, Arabic ...). */
+const UNREADABLE_RE = /[^\p{Script=Latin}\P{L}]/u
+
+/** Recipe foods: the name alone never says what is in them. */
+const RECIPE_FOOD_RE =
+  /\b(?:worcester(?:shire)?|sausages?|sausagemeat|chipolatas?|frankfurters?|saveloys?|hot dogs?|(?:black|white) pudding|haggis|(?:beef|ham)?burgers?|meatballs?|meatloaf|nuggets?|kebabs?|pate(?! de (?:cacao|dattes?|fruits?|tomates?))|taramasalata|mayonnaise|pesto|surimi|salami|chorizo|pepperoni|(?:meat|dairy|egg|fish|milk)[- ]free|(?:vegan|vegetarian|plant[- ]based) (?:mince|pieces|cheese|cheddar|mozzarella|parmesan)|(?:plant|vegetable) proteins?|grav(?:y|ies)|sauces?|soups?|dressings?|dips?|spreads?|ready meals?|pizzas?|pies?|past(?:y|ies)|cakes?|biscuits?|cookies|desserts?|puddings?|fillings?|toppings?|coatings?|marinades?|(?:spice|cake|bread|baking|batter|stuffing) mix(?:es)?|premix)\b/i
+
+const isUnlistedRecipe = (text: string) =>
+  RECIPE_FOOD_RE.test(withoutAccents(text)) && !/\([^)]*[a-z]{3}/i.test(text)
+
+/**
+ * True when every word is accounted for: a food, an additive, an allergen
+ * (which the scan reports separately) or plain description. One familiar word
+ * does not vouch for the rest: "Garlic zorbalex" starts like garlic.
+ */
+function isRecognisedText(label: string): boolean {
+  if (UNREADABLE_RE.test(label)) return false
+  const unaccented = withoutAccents(label)
+  const other = unaccented.replace(BASIC_FOOD_RE, ' ')
+  const text = other === unaccented ? unaccented : `salt ${other}`
+  if (isUnderstood(text)) return true
+  const rest = withoutAllergenWords(text)
+  const named = rest !== text || text.search(ADDITIVE_WORDS_RE) >= 0
+  const plain = rest.replace(ADDITIVE_WORDS_RE, ' ').replace(DESCRIPTION_WORDS_RE, ' ')
+  return isUnderstood(named ? `salt ${plain}` : plain)
+}
+
+/**
+ * The OFF id, but only when it means something.
+ *
+ * WHY: OFF hands out an id even to text it does not recognise ("nl:Soep
+ * poeder", `is_in_taxonomy: 0`), so an id alone proves nothing. When the flag
+ * is missing we need to know the words ourselves.
+ */
+function trustedOffId(id: string | null, name: string, inTaxonomy: number | null): string | null {
+  if (!id || inTaxonomy === 0) return null
+  if (inTaxonomy !== null) return id
+  const anyKnownWord = `${id} ${name}`.split(/[^\p{L}]+/u).some((w) => w.length > 2 && isRecognisedText(`salt ${w}`))
+  return anyKnownWord ? id : null
 }
 
 /** Split a label ingredients string into rough ingredient names. */
 export function splitIngredientsText(text: string): string[] {
-  return text
-    .replace(/\bmay contain\b.*$/i, '') // traces are handled separately
+  // Only the "may contain" clause goes. Real ingredients can follow it.
+  return withoutTraces(text)
     .split(/[,;]|\s+and\s+/i)
     .map((part) =>
       part
@@ -269,12 +276,7 @@ export function splitIngredientsText(text: string): string[] {
 /** OFF nests at most a few levels; the cap only guards against a broken payload. */
 const MAX_INGREDIENT_DEPTH = 10
 
-/**
- * Flattens OFF's nested ingredient tree.
- *
- * WHY: OFF hands out an id even to text it does not recognise
- * ("nl:Soep poeder", `is_in_taxonomy: 0`), so an id alone proves nothing here.
- */
+/** Flattens OFF's nested ingredient tree, so the milk inside a filling is seen. */
 function flattenOffIngredients(list: unknown, depth = 0): NormalizedIngredient[] {
   if (!Array.isArray(list) || depth > MAX_INGREDIENT_DEPTH) return []
   return list.flatMap((entry: unknown): NormalizedIngredient[] => {
@@ -284,15 +286,21 @@ function flattenOffIngredients(list: unknown, depth = 0): NormalizedIngredient[]
     const name = text ?? id?.replace(/^[a-z]{2,3}:/, '').replace(/-/g, ' ') ?? null
     const children = flattenOffIngredients(nested, depth + 1)
     if (!name) return children
-    const offId = inTaxonomy === 0 ? null : id
+    const offId = trustedOffId(id, name, inTaxonomy)
     const classified = classifyIngredient(name, offId)
     // "House filling (beef, onion)": the contents are listed, so the name of
     // the mixture does not need to be recognised as well.
     const contentsListed = children.length > 0 && !UNDISCLOSED_RE.test(name)
     const riskClass =
       classified.riskClass === 'unknown' && contentsListed ? 'benign' : classified.riskClass
-    return [{ name, offId, ...classified, riskClass }, ...children]
+    const entryOut = { name, offId, ...classified, riskClass }
+    return [contentsListed ? { ...entryOut, contentsListed } : entryOut, ...children]
   })
+}
+
+function hasListedContents(entry: unknown, name: string): boolean {
+  const nested = (entry as { ingredients?: unknown }).ingredients
+  return Array.isArray(nested) && nested.length > 0 && !UNDISCLOSED_RE.test(name)
 }
 
 function ingredientsFromOff(product: OffProduct): NormalizedIngredient[] {
@@ -300,8 +308,11 @@ function ingredientsFromOff(product: OffProduct): NormalizedIngredient[] {
     .map((ing): NormalizedIngredient | null => {
       const name = ing.text ?? ing.id?.replace(/^[a-z]{2,3}:/, '').replace(/-/g, ' ') ?? null
       if (!name) return null
-      const offId = ing.id ?? null
-      return { name, offId, ...classifyIngredient(name, offId) }
+      const offId = trustedOffId(ing.id, name, ing.is_in_taxonomy)
+      const classified = classifyIngredient(name, offId)
+      // Same rule as the full list: listed contents speak for the mixture.
+      if (classified.riskClass === 'unknown' && hasListedContents(ing, name)) classified.riskClass = 'benign'
+      return { name, offId, ...classified }
     })
     .filter((ing): ing is NormalizedIngredient => ing !== null)
 
@@ -320,10 +331,7 @@ function ingredientsFromOff(product: OffProduct): NormalizedIngredient[] {
 
 /** Best-effort "may contain …" extraction from raw label text. */
 export function tracesFromText(text: string | null): string[] {
-  if (!text) return []
-  const match = /may contain(?:\s+traces?\s+of)?\s*:?\s*([^.;]*)/i.exec(text)
-  if (!match?.[1]) return []
-  return [...new Set<string>([...matchAllergenTags(match[1]), ...allergensInText(match[1])])]
+  return tracesNamedIn(text)
 }
 
 /** Best-effort E-number extraction (used for cached rows without additive tags). */

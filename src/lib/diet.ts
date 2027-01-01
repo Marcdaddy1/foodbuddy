@@ -19,6 +19,7 @@
  */
 import type { RiskClass } from './off/types'
 import { allergensInText, canonicalAllergen, fold, type CanonicalAllergen } from './allergens'
+import { alternatives, END, START, toWords, withoutTraces } from './label-text'
 import { isBeverage, normalizeCategoryTag } from './scoring/categories'
 
 /* ---------------------------------------------------------------------------
@@ -30,6 +31,8 @@ export interface DietIngredient {
   riskClass: RiskClass
   allergenTags: ReadonlyArray<string>
   offId?: string | null
+  /** True when the ingredient's own ingredients are listed too. */
+  contentsListed?: boolean
 }
 
 export interface DietProduct {
@@ -298,43 +301,6 @@ const ALLERGEN_KINDS: Partial<Record<CanonicalAllergen, { kind: AnimalKind; labe
   'en:molluscs': { kind: 'seafood', label: 'molluscs' },
 }
 
-/* ---------------------------------------------------------------------------
- * Text preparation
- * ------------------------------------------------------------------------- */
-
-/** "Émulsifiant : E 471 (bœuf)" -> "emulsifiant|e471|boeuf" */
-function toWords(text: string): string {
-  return fold(text.normalize('NFKC').replace(/æ/gi, 'ae').replace(/ł/gi, 'l'))
-    .replace(/(?<![a-z])[a-z]{2,3}:(?=\S)/g, '|') // OFF locale prefix, "en:"
-    .replace(/&/g, '-and-')
-    .replace(/\d+(?:[.,]\d+)?\s*%/g, ' ') // "vegetable 20% stock"
-    .replace(/[\s_'’`*-]+/g, '-')
-    .replace(/[^a-z0-9-]+/g, '|')
-    .replace(/-*\|[-|]*/g, '|')
-    .replace(/(?<![a-z0-9])e-(\d{3,4}[a-f]?)(?![a-z0-9])/g, 'e$1')
-    .replace(/(?<!omega|red)-\d+(?=-)/g, '') // "vegetable 20 stock"
-}
-
-const START = '(?<![a-z0-9])'
-const END = '(?![a-z0-9])'
-
-function wordPattern(word: string): string {
-  const core = word.replace(/\*/g, '')
-  const before = word.startsWith('*') ? '[a-z]*' : ''
-  // Three letters or fewer get no plural guess ("ox", "mel", "ham").
-  const after = word.endsWith('*') ? '[a-z]*' : core.length > 3 ? '(?:s|es)?' : ''
-  return before + core + after
-}
-
-function alternatives(words: string): string {
-  return words
-    .split(/\s+/)
-    .filter(Boolean)
-    .sort((a, b) => b.length - a.length)
-    .map(wordPattern)
-    .join('|')
-}
-
 const ANIMAL_MATCHERS = ANIMAL_ENTRIES.map(({ kind, label, words }) => ({
   kind,
   label,
@@ -481,46 +447,6 @@ const FLAVOUR_RE = new RegExp(
 
 const FLAVOUR_HINT_RE = /flavou?r|style|seasoning|arom[ae]/
 
-/**
- * Cuts "may contain ..." clauses, which warn about factory traces, not
- * contents. Stops at the end of the sentence or bracket so a real ingredient
- * listed afterwards is still seen.
- */
-const TRACES_RE = new RegExp(
-  '(?<![a-zà-ÿ])(?:' +
-    [
-      'kann\\b[^.;)\\n]*\\benthalten(?![a-z])',
-      'kan\\b[^.;)\\n]*\\bbevatten(?![a-z])',
-      '(?:' +
-        [
-          '(?:may|might)(?: also)? contain',
-          'traces? (?:of|de)',
-          'traces éventuelles',
-          '(?:made|produced|packed|manufactured|prepared) in an? (?:factory|facility|kitchen|site|bakery|environment|plant)',
-          'peu(?:t|vent) contenir',
-          'présence (?:éventuelle|possible)',
-          '(?:fabriqué|élaboré|produit|conditionné)e?s? dans une? (?:atelier|usine|site|unité|établissement)',
-          'spuren von',
-          'hergestellt in eine[mr]',
-          'pu[oò] contenere',
-          'tracce di',
-          'prodotto in uno? stabilimento',
-          'puede contener',
-          'trazas de',
-          'pode conter',
-          'sporen van',
-          'geproduceerd in een',
-        ].join('|') +
-        ')(?![a-zà-ÿ])[^.;)\\n]*',
-    ].join('|') +
-    ')',
-  'gi',
-)
-
-function withoutTraces(text: string): string {
-  return text.replace(TRACES_RE, ' ')
-}
-
 /* ---------------------------------------------------------------------------
  * Reading one piece of text
  * ------------------------------------------------------------------------- */
@@ -633,6 +559,13 @@ const NEUTRAL_WORDS = wordSet(`
   himalayan pink coarse fine iodised infusion mixed
   grass tubes varying proportion proportions
 `)
+
+/**
+ * True when every word is one we know, so nothing unrecognised is hiding in it.
+ */
+export function isUnderstood(text: string): boolean {
+  return readText(text).understood()
+}
 
 /** `named` = something was already recognised and removed ("coconut milk powder"). */
 function isKnownPlant(text: string, named = false): boolean {

@@ -14,7 +14,9 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import { canonicalAllergen, canonicalAllergenSet } from '../lib/allergens'
+import { allergensNamedIn, allergensOftenIn, tracesNamedIn } from '../lib/allergen-scan'
 import { checkDiet, type DietProduct } from '../lib/diet'
+import { toWords, withoutTraces } from '../lib/label-text'
 
 /* ---------------------------------------------------------------------------
  * Option catalogs (EU "14 major allergens" + common patterns)
@@ -101,6 +103,21 @@ export interface VerdictResult {
   rule: string
 }
 
+/**
+ * Canonical groups for a list of tags. A tag the group list does not know
+ * ("en:haddock") is read as text before we give up on it.
+ */
+function resolveAllergens(tags: readonly string[]) {
+  const { resolved, unresolved } = canonicalAllergenSet(tags)
+  const stillUnknown = unresolved.filter((tag) => {
+    // "de:Milchprodukte" is settled. "Milch, Xyz" is only half settled.
+    const parts = toWords(tag).split('|').filter(Boolean).map(allergensNamedIn)
+    for (const group of parts.flat()) resolved.add(group)
+    return parts.length === 0 || parts.some((groups) => groups.length === 0)
+  })
+  return { resolved, unresolved: stillUnknown }
+}
+
 const WORSE: Record<Verdict, number> = { safe: 0, caution: 1, avoid: 2 }
 
 /**
@@ -147,19 +164,28 @@ export function deriveVerdict(product: VerdictProduct, profile: VerdictInput): V
   // equality silently missed foreign-locale tags (`fr:lait` vs `en:milk`),
   // casing, plurals, and sub-species (`en:almonds` vs `en:nuts`) — each of
   // which produced a false "Safe" on a declared allergen.
-  const declared = canonicalAllergenSet(product.allergenTags)
-  const fromIngredients = canonicalAllergenSet(
-    product.ingredients.flatMap((i) => [...i.allergenTags]),
-  )
-  const traces = canonicalAllergenSet([
+  //
+  // Three places can name an allergen, and all of them count: the product's own
+  // tags, every ingredient INCLUDING the ones inside other ingredients, and the
+  // full label text. Tags are often missing, and lists lose things when split.
+  const ingredients = [...product.ingredients, ...(product.flatIngredients ?? [])]
+  const declared = resolveAllergens(product.allergenTags)
+  const fromIngredients = resolveAllergens(ingredients.flatMap((i) => [...i.allergenTags]))
+  const fromLabel = new Set(allergensNamedIn(product.ingredientsRaw))
+  const traces = resolveAllergens([
     ...(product.mayContainTags ?? []),
     ...(product.tracesTags ?? []),
+    ...tracesNamedIn(product.ingredientsRaw),
   ])
 
   const containsAllergen = (tag: string): boolean => {
     const canonical = canonicalAllergen(tag)
     if (!canonical) return false
-    return declared.resolved.has(canonical) || fromIngredients.resolved.has(canonical)
+    return (
+      declared.resolved.has(canonical) ||
+      fromIngredients.resolved.has(canonical) ||
+      fromLabel.has(canonical)
+    )
   }
   const tracesAllergen = (tag: string): boolean => {
     const canonical = canonicalAllergen(tag)
@@ -192,20 +218,28 @@ export function deriveVerdict(product: VerdictProduct, profile: VerdictInput): V
   // 3: conservative failure (CLAUDE.md hard rule #2). Anything we could not
   // positively verify, while the user has a declared allergy, must downgrade.
   if (profile.allergies.length > 0) {
-    const unknown = product.ingredients.find((i) => i.riskClass === 'unknown')
-    const hasAnyAllergenData =
-      product.allergenTags.length > 0 ||
-      product.ingredients.length > 0 ||
-      (product.mayContainTags ?? []).length > 0 ||
-      (product.tracesTags ?? []).length > 0
+    // The full list knows more than the top level: a filling nobody recognises
+    // is fine once its own ingredients are listed and recognised.
+    const listed = product.flatIngredients?.length ? product.flatIngredients : product.ingredients
+    const unknown = listed.find((i) => i.riskClass === 'unknown')
+    const hidden = listed.flatMap((i) => {
+      if (i.contentsListed) return []
+      const often = allergensOftenIn(i.name)
+      const match = profile.allergies.find((a) => often.some((group) => group === canonicalAllergen(a.tag)))
+      return match ? [{ name: i.name, tag: match.tag }] : []
+    })[0]
 
-    if (!hasAnyAllergenData) {
-      // No ingredients, no allergen tags, nothing. Previously this produced
-      // "Safe for you" — the most dangerous possible answer, because absence
-      // of data was being read as evidence of absence.
+    if (listed.length === 0) {
+      // No ingredient list. Absence of data must never be read as evidence of
+      // absence, and a few allergen tags on their own do not prove the rest.
       consider(
         'caution',
-        "We have no ingredient or allergen data for this product — check the physical label",
+        "We have no ingredient list for this product — check the physical label",
+      )
+    } else if (hidden) {
+      consider(
+        'caution',
+        `${hidden.name} often contains ${allergenLabel(hidden.tag).toLowerCase()} — check the physical label`,
       )
     } else if (unknown) {
       consider(
@@ -231,7 +265,8 @@ export function deriveVerdict(product: VerdictProduct, profile: VerdictInput): V
     // Word-boundary match so "at" does not fire on "oat base".
     const boundary = new RegExp(`\\b${needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i')
     const hit =
-      product.ingredients.some((i) => boundary.test(i.name)) ||
+      ingredients.some((i) => boundary.test(i.name)) ||
+      boundary.test(withoutTraces(product.ingredientsRaw ?? '')) ||
       boundary.test(product.name) ||
       containsAllergen(needle)
     if (hit) consider('avoid', `Contains ${term.trim()} — on your avoid list`)

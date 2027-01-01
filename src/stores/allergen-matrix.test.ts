@@ -19,7 +19,13 @@
  */
 import { describe, expect, it } from 'vitest'
 import { ALLERGEN_WORDS, canonicalAllergen } from '../lib/allergens'
-import { classifyIngredient, normalizeOffProduct, offProductSchema } from '../lib/off/normalize'
+import {
+  classifyIngredient,
+  normalizedFromProductRow,
+  normalizeOffProduct,
+  offProductSchema,
+  type ProductRow,
+} from '../lib/off/normalize'
 import { deriveVerdict, type VerdictInput, type VerdictProduct } from './dietary-profile'
 
 const NO_PROFILE: VerdictInput = {
@@ -352,5 +358,294 @@ describe('allergen matrix — every listed word is caught as an ingredient', () 
     })
     expect(deriveVerdict(p, withAllergy('en:fish')).verdict).toBe('avoid')
     expect(deriveVerdict(p, withAllergy('en:gluten')).verdict).toBe('caution')
+  })
+})
+
+/**
+ * Products with NO allergen tags, where the ingredients are the only evidence.
+ * On 1 Jan 2027 haddock, milk inside a filling, and an unrecognised ingredient
+ * all read "Safe for you" with a severe allergy.
+ *
+ * Every case runs on both routes a product can arrive by: live from Open Food
+ * Facts, and from the saved copy, which keeps only the label text.
+ */
+describe('allergen matrix — ingredients alone, no allergen tags', () => {
+  interface Entry {
+    text: string
+    id?: string
+    is_in_taxonomy?: number
+    ingredients?: Entry[]
+  }
+
+  const live = (text: string, ingredients?: Entry[]) =>
+    normalizeOffProduct(
+      '1',
+      offProductSchema.parse({
+        product_name: 'Test',
+        ingredients_text: text,
+        // What OFF does with plain text: one recognised entry per ingredient.
+        ingredients:
+          ingredients ??
+          text
+            .replace(/[.]/g, '')
+            .split(', ')
+            .map((t) => ({ text: t, id: `en:${t.toLowerCase().replace(/ /g, '-')}`, is_in_taxonomy: 1 })),
+        allergens_tags: [],
+        traces_tags: [],
+      }),
+      '2027-01-01T00:00:00Z',
+    )
+
+  const saved = (text: string) =>
+    normalizedFromProductRow(
+      {
+        id: 'x',
+        barcode: '1',
+        name: 'Test',
+        brand: null,
+        categories: [],
+        ingredients_raw: text,
+        nutriments: {},
+        nova_group: null,
+        allergen_tags: [],
+        off_last_fetched_at: null,
+        data_source: 'off',
+        created_at: '2027-01-01T00:00:00Z',
+        updated_at: '2027-01-01T00:00:00Z',
+      } as ProductRow,
+      false,
+    )
+
+  const both = (text: string, tag: string, severity: 'mild' | 'severe' = 'severe', ingredients?: Entry[]) =>
+    [live(text, ingredients), saved(text)].map((p) => deriveVerdict(p, withAllergy(tag, severity)).verdict)
+
+  it.each<[string, string]>([
+    // fish
+    ['Haddock, water, salt', 'en:fish'],
+    ['Mackerel fillets, salt', 'en:fish'],
+    ['Water, Schellfisch, salt', 'en:fish'],
+    ['Seelachs, salt', 'en:fish'],
+    ['Cabillaud, sel', 'en:fish'],
+    ['Merluza, sal', 'en:fish'],
+    ['Tonno, sale', 'en:fish'],
+    ['Zalm, zout', 'en:fish'],
+    ['Crab sticks, salt', 'en:fish'],
+    // crustaceans and molluscs
+    ['Garnelen, salt', 'en:crustaceans'],
+    ['Crevettes, sel', 'en:crustaceans'],
+    ['Gamberetti, sale', 'en:crustaceans'],
+    ['Prawn crackers, salt', 'en:crustaceans'],
+    ['Whelks, vinegar', 'en:molluscs'],
+    ['Calamari, salt', 'en:molluscs'],
+    ['Tintenfisch, salt', 'en:molluscs'],
+    ['Oyster sauce, salt', 'en:molluscs'],
+    // nuts and peanuts
+    ['Pistazien, salt', 'en:nuts'],
+    ['Almond milk, salt', 'en:nuts'],
+    ['Almond butter, salt', 'en:nuts'],
+    ['Noix, sel', 'en:nuts'],
+    ['Cacahouètes, sel', 'en:peanuts'],
+    ['Satay, salt', 'en:peanuts'],
+    ['Amendoim, sal', 'en:peanuts'],
+    // milk and egg
+    ['Mozzarella, salt', 'en:milk'],
+    ['Almond milk chocolate, salt', 'en:milk'],
+    ['Almond butter biscuits, salt', 'en:milk'],
+    ['Lactose-free milk, salt', 'en:milk'],
+    ['Magermilchpulver, salt', 'en:milk'],
+    ['Suiker, botervet', 'en:milk'],
+    ['Ghee, salt', 'en:milk'],
+    ['Mayonnaise, salt', 'en:eggs'],
+    ['Gluten free mayonnaise, salt', 'en:eggs'],
+    ['Free range egg, salt', 'en:eggs'],
+    ['Volleipulver, salt', 'en:eggs'],
+    // everything else
+    ['Breadcrumbs, salt', 'en:gluten'],
+    ['Gerstenmalz, salt', 'en:gluten'],
+    ['Seigle, sel', 'en:gluten'],
+    ['Lager, salt', 'en:gluten'],
+    ['Shoyu, salt', 'en:soybeans'],
+    ['Sojalecithin, salt', 'en:soybeans'],
+    ['Knollensellerie, salt', 'en:celery'],
+    ['Dijon, salt', 'en:mustard'],
+    ['Houmous, salt', 'en:sesame-seeds'],
+    ['Water, E220', 'en:sulphur-dioxide-and-sulphites'],
+    ['Water, sodium metabisulphite', 'en:sulphur-dioxide-and-sulphites'],
+    ['Lupinenmehl, salt', 'en:lupin'],
+  ])('%s is Avoid for %s, live and saved', (text, tag) => {
+    expect(both(text, tag)).toEqual(['avoid', 'avoid'])
+  })
+
+  it('milk inside a filling is Avoid', () => {
+    const nested: Entry[] = [
+      { text: 'Sugar', id: 'en:sugar', is_in_taxonomy: 1 },
+      {
+        text: 'Filling',
+        id: 'en:filling',
+        is_in_taxonomy: 1,
+        ingredients: [
+          { text: 'milk', id: 'en:milk', is_in_taxonomy: 1 },
+          { text: 'sugar', id: 'en:sugar', is_in_taxonomy: 1 },
+        ],
+      },
+    ]
+    expect(both('Sugar, filling (milk, sugar)', 'en:milk', 'severe', nested)).toEqual(['avoid', 'avoid'])
+    // Still caught when OFF has the list but not the label text.
+    const noText = { ...live('x', nested), ingredientsRaw: null }
+    expect(deriveVerdict(noText, withAllergy('en:milk')).verdict).toBe('avoid')
+  })
+
+  it('an allergen only in the label text is Avoid', () => {
+    const p = { ...live('Sugar, salt'), ingredientsRaw: 'Sugar, salt. Contains milk.' }
+    expect(deriveVerdict(p, withAllergy('en:milk')).verdict).toBe('avoid')
+  })
+
+  it.each<[string, number | undefined]>([
+    ['OFF says it does not know it', 0],
+    ['OFF sends no flag at all', undefined],
+  ])('an ingredient nobody recognises is Caution (%s)', (_why, flag) => {
+    const list: Entry[] = [
+      { text: 'Water', id: 'en:water', is_in_taxonomy: 1 },
+      { text: 'zorbalex', id: 'en:zorbalex', is_in_taxonomy: flag },
+    ]
+    expect(both('Water, zorbalex', 'en:milk', 'severe', list)).toEqual(['caution', 'caution'])
+  })
+
+  it.each([
+    'Water, garlic zorbalex',
+    'Water, colour zorbalex',
+    'Water, milk zorbalex',
+    'Захар, мляко, вода', // Cyrillic: sugar, milk, water
+    'Ζάχαρη, γάλα',
+    'Water, sausage',
+  ])('saved copy: "%s" is never Safe', (text) => {
+    for (const tag of ['en:milk', 'en:gluten', 'en:fish']) {
+      expect(deriveVerdict(saved(text), withAllergy(tag)).verdict).not.toBe('safe')
+    }
+  })
+
+  it.each(['Curry sauce', 'Onion gravy', 'Meat-free mince', 'Salami', 'Pâté', 'Plant protein', 'Tomato soup'])(
+    '%s on its own never proves Safe, even when OFF knows the name',
+    (name) => {
+      for (const tag of ['en:milk', 'en:gluten', 'en:soybeans', 'en:eggs']) {
+        expect(both(`${name}, salt`, tag), tag).not.toContain('safe')
+      }
+    },
+  )
+
+  it('a sauce is fine once its own ingredients are listed', () => {
+    const sauce: Entry[] = [
+      {
+        text: 'Tomato sauce',
+        id: 'en:tomato-sauce',
+        is_in_taxonomy: 1,
+        ingredients: [
+          { text: 'tomatoes', id: 'en:tomato', is_in_taxonomy: 1 },
+          { text: 'salt', id: 'en:salt', is_in_taxonomy: 1 },
+        ],
+      },
+    ]
+    expect(both('Tomato sauce (tomatoes, salt)', 'en:milk', 'severe', sauce)).toEqual(['safe', 'safe'])
+  })
+
+  it.each(['Cocoa mass, sugar', 'Sucre, pâte de cacao', 'Wasser, Zucker, Salz', 'Water, niacin (B3)'])(
+    'saved copy: everyday foods in "%s" are recognised',
+    (text) => expect(deriveVerdict(saved(text), withAllergy('en:gluten')).verdict).toBe('safe'),
+  )
+
+  it('a few allergen tags without an ingredient list do not prove the rest', () => {
+    const p = product({ ingredients: [], allergenTags: ['en:soybeans'], tracesTags: ['en:nuts'] })
+    expect(deriveVerdict(p, withAllergy('en:milk')).verdict).toBe('caution')
+  })
+
+  it.each<[string, string]>([
+    ['Sugar, salt. May contain nuts.', 'en:nuts'],
+    ['Sugar, salt. May also contain milk.', 'en:milk'],
+    ['Zucker, Salz. Kann Spuren von Haselnüssen enthalten.', 'en:nuts'],
+    ['Sucre, sel. Traces éventuelles de moutarde.', 'en:mustard'],
+    ['Sugar, salt. Made in a factory that handles peanuts.', 'en:peanuts'],
+    ['Sugar, salt. Not suitable for nut allergy sufferers.', 'en:nuts'],
+  ])('"%s" counts as traces, not contents', (text, tag) => {
+    const label = { ...live('Sugar, salt'), ingredientsRaw: text }
+    const mild = deriveVerdict(label, withAllergy(tag, 'mild'))
+    expect(mild.verdict).toBe('caution')
+    expect(mild.rule).toMatch(/may contain traces/i)
+    expect(deriveVerdict(label, withAllergy(tag, 'severe')).verdict).toBe('avoid')
+    expect(deriveVerdict(saved(text), withAllergy(tag, 'severe')).verdict).toBe('avoid')
+  })
+
+  it('still sees a real ingredient listed after a "may contain" note', () => {
+    expect(both('Chocolate (may contain nuts), milk', 'en:milk', 'mild')).toEqual(['avoid', 'avoid'])
+  })
+
+  it('a label warning counts even when OFF lists other traces', () => {
+    const p = { ...live('Sugar, salt'), ingredientsRaw: 'Sugar. May contain milk.', tracesTags: ['en:nuts'] }
+    expect(deriveVerdict(p, withAllergy('en:milk', 'mild')).verdict).toBe('caution')
+  })
+
+  it.each<[string, string]>([
+    ['Coconut milk, salt', 'en:milk'],
+    ['Cocoa butter, salt', 'en:milk'],
+    ['Kokosmilch, salt', 'en:milk'],
+    ['Lait de coco, sel', 'en:milk'],
+    ['Butter beans, salt', 'en:milk'],
+    ['Butternut squash, salt', 'en:nuts'],
+    ['Nutmeg, salt', 'en:nuts'],
+    ['Coconut, salt', 'en:nuts'],
+    ['Noix de coco, sel', 'en:nuts'],
+    ['Buckwheat, salt', 'en:gluten'],
+    ['Rice noodles, salt', 'en:gluten'],
+    ['Gluten free rice flour, salt', 'en:gluten'],
+    ['Maltodextrin, salt', 'en:gluten'],
+    ['Eggplant, salt', 'en:eggs'],
+    ['Oyster mushrooms, salt', 'en:molluscs'],
+    ['Crab apples, salt', 'en:crustaceans'],
+  ])('%s is not mistaken for %s', (text, tag) => {
+    expect(deriveVerdict(live(text), withAllergy(tag)).verdict).toBe('safe')
+    expect(deriveVerdict(saved(text), withAllergy(tag)).verdict).not.toBe('avoid')
+  })
+
+  it('"milk-free" is not milk, but an unlisted spread is still Caution', () => {
+    expect(both('Milk-free spread, salt', 'en:milk')).toEqual(['caution', 'caution'])
+  })
+
+  it('UK boilerplate about allergens in bold is not an ingredient', () => {
+    const text = 'Sugar, salt. For allergens, including cereals containing gluten, see ingredients in bold.'
+    const p = { ...live('Sugar, salt'), ingredientsRaw: text }
+    expect(deriveVerdict(p, withAllergy('en:gluten')).verdict).toBe('safe')
+  })
+
+  it.each<[string, string]>([
+    ['Dark chocolate, salt', 'en:milk'],
+    ['Lecithins, salt', 'en:soybeans'],
+    ['Pesto, salt', 'en:nuts'],
+  ])('%s often hides %s, so it is Caution until the label says', (text, tag) => {
+    const result = deriveVerdict(live(text), withAllergy(tag))
+    expect(result.verdict).toBe('caution')
+    expect(result.rule).toMatch(/often contains/i)
+  })
+
+  it.each<[string, string]>([
+    ['en:haddock', 'en:fish'],
+    ['de:Milchprodukte', 'en:milk'],
+  ])('product tag %s is read as %s', (tag, allergy) => {
+    expect(deriveVerdict(product({ allergenTags: [tag] }), withAllergy(allergy)).verdict).toBe('avoid')
+  })
+
+  it('a tag we can only half read is not treated as settled', () => {
+    const p = product({ allergenTags: ['de:Milch, Xyzzy'] })
+    expect(deriveVerdict(p, withAllergy('en:fish')).verdict).toBe('caution')
+  })
+
+  it('plain products we can fully read stay Safe on both routes', () => {
+    expect(both('Chickpeas, water, salt', 'en:milk')).toEqual(['safe', 'safe'])
+    expect(both('Wheat flour, water, yeast, salt', 'en:milk')).toEqual(['safe', 'safe'])
+  })
+
+  it('the avoid list looks inside fillings too', () => {
+    const p = live('x', [
+      { text: 'Filling', id: 'en:filling', is_in_taxonomy: 1, ingredients: [{ text: 'palm oil', id: 'en:palm-oil', is_in_taxonomy: 1 }] },
+    ])
+    expect(deriveVerdict(p, { ...NO_PROFILE, customAvoid: ['palm oil'] }).verdict).toBe('avoid')
   })
 })
