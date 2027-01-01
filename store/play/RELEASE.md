@@ -176,7 +176,7 @@ between steps.
 | Hosted privacy policy URL | Required whenever personal data is collected | ⛔ Not hosted |
 | Real device screenshots | Listing requires 2–8 | ⛔ Not captured |
 | Play Console account | $25 one-time, plus identity verification | ⛔ Not created |
-| Phase 2 (dietary profile persistence) | The app's core promise; profile is local-only today | ⛔ In progress |
+| Phase 2 (dietary profile persistence) | The app's core promise; saved to the account with consent | ✅ Done |
 
 Target API level is already satisfied: the app targets **API 36**, ahead of the
 31 August 2026 deadline for new submissions.

@@ -111,4 +111,23 @@ describe('hydration status', () => {
     )
     expect(state.allergies).toEqual([{ tag: 'en:milk', severity: 'severe' }])
   })
+
+  it('keeps warning on later launches until the user reviews the profile', async () => {
+    // The failed load makes persist write a valid empty profile over the
+    // corrupt one, so the second launch used to read "no allergies" as fact.
+    await loadStoreWith('{"state":{"allergies":')
+    const second = await loadStoreWith(localStorage.getItem(DIETARY_PROFILE_STORAGE_KEY))
+    expect(second.hydration).toBe('failed')
+
+    second.confirmReviewed()
+    const third = await loadStoreWith(localStorage.getItem(DIETARY_PROFILE_STORAGE_KEY))
+    expect(third.hydration).toBe('ready')
+  })
+
+  it('treats an unrecognised severity as severe', async () => {
+    const state = await loadStoreWith(
+      JSON.stringify({ state: { allergies: [{ tag: 'en:milk', severity: 'huge' }] }, version: 1 }),
+    )
+    expect(state.allergies).toEqual([{ tag: 'en:milk', severity: 'severe' }])
+  })
 })

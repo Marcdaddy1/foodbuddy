@@ -61,7 +61,8 @@ export interface RecordScanInput {
   userId: string
   barcode: string
   productId: string | null
-  verdict: Verdict
+  /** null when the dietary profile could not be confirmed. */
+  verdict: Verdict | null
   score: number
   ruleVersion: string
 }

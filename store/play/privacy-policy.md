@@ -18,8 +18,8 @@ Regenerate the published page after any edit: `node scripts/build-public-pages.m
 
 ---
 
-**Last updated:** 17 August 2026
-**Effective:** 17 August 2026
+**Last updated:** 1 January 2027
+**Effective:** 1 January 2027
 
 ## Who we are
 
@@ -50,10 +50,15 @@ Questions, requests, or complaints: **contact@aegeanpulse.com**
 ### If you set up a dietary profile (optional)
 - **Allergies and severity, intolerances, diet patterns, and your custom
   avoid-list.** This is health-related data (UK/EU GDPR Article 9 "special
-  category" data). We process it **only** to produce your personal verdicts, and
-  only with your **explicit consent**, which you give when you create the
-  profile and can withdraw at any time by deleting the profile.
-- It is stored under row-level security so it is accessible only to your
+  category" data). We use it **only** to produce your personal verdicts and keep
+  them the same on your devices.
+- **It stays on your phone unless you choose otherwise.** If you sign in, the app
+  asks whether to save your profile to your account. We store it only if you give
+  your **explicit consent** there.
+- You can withdraw that consent at any time: Profile → Stop saving to my account.
+  This deletes the copy in your account straight away. The copy on your phone
+  stays until you remove it.
+- The account copy is stored under row-level security so it is accessible only to your
   account, and it is excluded from all analytics and crash reporting.
 
 ### When you use the app

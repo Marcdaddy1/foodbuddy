@@ -51,6 +51,9 @@ never uploaded, and never leave the device — declare as **not collected**.
 
 ### Health info
 - Collected: **Yes** · Shared: **No**
+- Leaves the phone only after the user signs in **and** taps "I agree, save my
+  health data" on the Profile screen. The database refuses a row without consent.
+  Withdrawing (Profile → Stop saving to my account) deletes the row.
 - Required or optional: **Optional**
 - Purposes: **App functionality** only — *not* analytics, *not* personalisation,
   *not* advertising. Selecting analytics here would contradict the app's actual

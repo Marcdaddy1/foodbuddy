@@ -136,5 +136,5 @@ health-adjacent personal data:
 
 - **Excluded from analytics/telemetry** — never send its contents to any analytics tool, crash reporter, or log line. Scan verdicts are derived from it, so treat `scan_history.verdict`/`score` the same way.
 - **Deleted with the account** — deleting the `auth.users` row cascades through `profiles` → `dietary_profiles`, plus `scan_history`, `favorites`, `lists`, and `list_members`. Account deletion is the complete erasure path; no manual cleanup needed.
-- **Consent first** — the app must set `consent_given_at` before writing any dietary data.
+- **Consent first** — a row cannot exist without `consent_version`, and `consent_given_at` is stamped by the server (migration 0007). Withdrawing consent deletes the row.
 - RLS locks the table to its owner; catalog tables are the only publicly readable ones.

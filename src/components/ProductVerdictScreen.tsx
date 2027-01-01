@@ -20,6 +20,8 @@ import { useProductLookup, ProductNotFoundError } from '../hooks/useProductLooku
 import { recordScan, useInvalidateScanHistory } from '../hooks/useScanHistory'
 import { useAuth } from '../hooks/useAuth'
 import { deriveVerdict, useDietaryProfileStore } from '../stores/dietary-profile'
+import { useProfileSyncStore, useProfileWarning } from '../lib/profile-sync'
+import { ProfileWarningBanner } from './ProfileWarningBanner'
 import { VerdictBanner } from './VerdictBanner'
 import { ScoreRing } from './ScoreRing'
 import { IngredientRow } from './IngredientRow'
@@ -259,7 +261,8 @@ export function ProductVerdictScreen({ barcode }: { barcode: string }) {
   const intolerances = useDietaryProfileStore((s) => s.intolerances)
   const dietPatterns = useDietaryProfileStore((s) => s.dietPatterns)
   const customAvoid = useDietaryProfileStore((s) => s.customAvoid)
-  const hydration = useDietaryProfileStore((s) => s.hydration)
+  const warning = useProfileWarning()
+  const syncUserId = useProfileSyncStore((s) => s.userId)
   const [selected, setSelected] = useState<NormalizedIngredient | null>(null)
   const invalidateScanHistory = useInvalidateScanHistory()
 
@@ -280,6 +283,8 @@ export function ProductVerdictScreen({ barcode }: { barcode: string }) {
   const recordedKeyRef = useRef<string | null>(null)
   useEffect(() => {
     if (!session || !product || !score || !verdict) return
+    // Wait until this user's saved profile has been looked up.
+    if (syncUserId !== session.user.id || warning === 'checking') return
     const key = `${session.user.id}:${product.barcode}`
     if (recordedKeyRef.current === key) return
     recordedKeyRef.current = key
@@ -287,13 +292,14 @@ export function ProductVerdictScreen({ barcode }: { barcode: string }) {
       userId: session.user.id,
       barcode: product.barcode,
       productId: product.supabaseProductId,
-      verdict: verdict.verdict,
+      // History is a safety record: never store a verdict we do not stand by.
+      verdict: warning ? null : verdict.verdict,
       score: score.score,
       ruleVersion: score.ruleVersion,
     }).then((ok) => {
       if (ok) invalidateScanHistory()
     })
-  }, [session, product, score, verdict, invalidateScanHistory])
+  }, [session, syncUserId, warning, product, score, verdict, invalidateScanHistory])
 
   if (isPending) return <LoadingSkeleton />
 
@@ -305,6 +311,12 @@ export function ProductVerdictScreen({ barcode }: { barcode: string }) {
   const rows = nutrientDisplayRows(product.nutriments)
   const scoreResult = score as NonNullable<typeof score>
   const verdictResult = verdict as NonNullable<typeof verdict>
+  // Unknown allergies are never "Safe" (CLAUDE.md hard rule #2). A Caution or
+  // Avoid from what we do know still stands.
+  const shownVerdict =
+    warning && verdictResult.verdict === 'safe'
+      ? { verdict: 'caution' as const, rule: 'We could not check this against your allergies' }
+      : verdictResult
 
   return (
     <ScreenShell>
@@ -323,32 +335,9 @@ export function ProductVerdictScreen({ barcode }: { barcode: string }) {
         </p>
       )}
 
-      {hydration === 'failed' && (
-        // Without the stored profile we cannot personalise anything, and an
-        // empty profile makes every product read "Safe for you". Say so loudly
-        // rather than letting a default-safe verdict stand.
-        <div
-          role="alert"
-          className="rounded-2xl border border-verdict-caution/40 bg-verdict-caution/10 p-4"
-        >
-          <p className="text-sm font-bold text-verdict-caution">
-            We couldn&apos;t load your dietary profile
-          </p>
-          <p className="mt-1 text-sm text-ink-muted">
-            This verdict is <strong>not personalised</strong> — it does not account for
-            your allergies. Open Profile to check your settings, and read the physical
-            label.
-          </p>
-          <Link
-            to="/profile"
-            className="mt-3 inline-flex min-h-11 items-center rounded-xl bg-brand-700 px-4 text-sm font-semibold text-on-brand"
-          >
-            Open profile
-          </Link>
-        </div>
-      )}
+      {warning && <ProfileWarningBanner warning={warning} />}
 
-      <VerdictBanner verdict={verdictResult.verdict} rule={verdictResult.rule} />
+      <VerdictBanner verdict={shownVerdict.verdict} rule={shownVerdict.rule} />
 
       <section className="flex items-center gap-4 rounded-2xl bg-surface p-4 shadow-[0_8px_32px_rgba(23,29,20,0.08)]">
         <ScoreRing score={scoreResult.score} />

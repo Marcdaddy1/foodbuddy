@@ -41,7 +41,8 @@ export type Database = {
       dietary_profiles: {
         Row: {
           allergies: Json
-          consent_given_at: string | null
+          consent_given_at: string
+          consent_version: string
           created_at: string
           custom_avoid_list: string[]
           diet_patterns: string[]
@@ -51,7 +52,8 @@ export type Database = {
         }
         Insert: {
           allergies?: Json
-          consent_given_at?: string | null
+          consent_given_at?: string
+          consent_version: string
           created_at?: string
           custom_avoid_list?: string[]
           diet_patterns?: string[]
@@ -61,7 +63,8 @@ export type Database = {
         }
         Update: {
           allergies?: Json
-          consent_given_at?: string | null
+          consent_given_at?: string
+          consent_version?: string
           created_at?: string
           custom_avoid_list?: string[]
           diet_patterns?: string[]
