@@ -36,6 +36,12 @@ export interface NormalizedProduct {
   ingredientsRaw: string | null
   /** Best-effort structured ingredient list with allergen/risk mapping. */
   ingredients: NormalizedIngredient[]
+  /**
+   * Every ingredient including nested ones, e.g. the beef inside "Filling
+   * (beef, onion)". `ingredients` above only holds the top level. Here `offId`
+   * is null unless OFF really recognised the ingredient.
+   */
+  flatIngredients: NormalizedIngredient[]
   /** Per-100g/ml nutrient values matching the scoring contract. */
   nutriments: NutrimentsPer100
   novaGroup: 1 | 2 | 3 | 4 | null

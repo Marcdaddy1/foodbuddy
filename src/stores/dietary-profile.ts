@@ -13,8 +13,8 @@
  */
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
-import type { RiskClass } from '../lib/off/types'
 import { canonicalAllergen, canonicalAllergenSet } from '../lib/allergens'
+import { checkDiet, type DietProduct } from '../lib/diet'
 
 /* ---------------------------------------------------------------------------
  * Option catalogs (EU "14 major allergens" + common patterns)
@@ -61,25 +61,16 @@ export const INTOLERANCE_OPTIONS: IntoleranceOption[] = [
 ]
 
 export interface DietPatternOption {
+  /** What each diet rules out lives in src/lib/diet.ts, keyed by this id. */
   id: string
   label: string
-  /** Allergen tags that conflict with this pattern (placeholder heuristic). */
-  conflictTags: string[]
 }
 
 export const DIET_PATTERN_OPTIONS: DietPatternOption[] = [
-  {
-    id: 'vegan',
-    label: 'Vegan',
-    conflictTags: ['en:milk', 'en:eggs', 'en:fish', 'en:crustaceans', 'en:molluscs'],
-  },
-  {
-    id: 'vegetarian',
-    label: 'Vegetarian',
-    conflictTags: ['en:fish', 'en:crustaceans', 'en:molluscs'],
-  },
-  { id: 'pescatarian', label: 'Pescatarian', conflictTags: [] },
-  { id: 'low-sugar', label: 'Low sugar', conflictTags: [] },
+  { id: 'vegan', label: 'Vegan' },
+  { id: 'vegetarian', label: 'Vegetarian' },
+  { id: 'pescatarian', label: 'Pescatarian' },
+  { id: 'low-sugar', label: 'Low sugar' },
 ]
 
 export type AllergySeverity = 'mild' | 'moderate' | 'severe'
@@ -118,15 +109,8 @@ const WORSE: Record<Verdict, number> = { safe: 0, caution: 1, avoid: 2 }
  * NormalizedProduct declares traces as `tracesTags`, mocks as `mayContainTags`;
  * both are honored (union) so traces are never dropped.
  */
-export interface VerdictProduct {
+export interface VerdictProduct extends DietProduct {
   name: string
-  ingredients: ReadonlyArray<{
-    name: string
-    riskClass: RiskClass
-    allergenTags: ReadonlyArray<string>
-  }>
-  /** Declared "contains" allergen tags (OFF taxonomy, e.g. 'en:milk'). */
-  allergenTags: ReadonlyArray<string>
   /** "May contain traces of…" tags (mock-catalog naming). */
   mayContainTags?: ReadonlyArray<string>
   /** "May contain traces of…" tags (OFF naming). */
@@ -146,7 +130,7 @@ export interface VerdictProduct {
  *      never Safe — CLAUDE.md hard rule #2)
  *   4. Custom avoid-list ingredient match   -> Avoid
  *   5. Intolerance tag match                -> Caution
- *   6. Diet-pattern conflict                -> Caution
+ *   6. Diet-pattern conflict, or not enough data to check the diet -> Caution
  *   7. Otherwise                            -> Safe
  */
 export function deriveVerdict(product: VerdictProduct, profile: VerdictInput): VerdictResult {
@@ -274,15 +258,11 @@ export function deriveVerdict(product: VerdictProduct, profile: VerdictInput): V
     }
   }
 
-  // 6: diet patterns (placeholder heuristic — Phase 2 uses full taxonomy)
-  for (const id of profile.dietPatterns) {
-    const option = DIET_PATTERN_OPTIONS.find((o) => o.id === id)
-    if (!option) continue
-    const hitTag = option.conflictTags.find((tag) => containsAllergen(tag))
-    if (hitTag) {
-      consider('caution', `Contains ${allergenLabel(hitTag).toLowerCase()} — not ${option.label.toLowerCase()}`)
-    }
-  }
+  // 6: diet patterns. A definite conflict in any chosen diet is the more useful
+  // reason, so it is offered before "we could not check".
+  const dietFindings = profile.dietPatterns.flatMap((id) => checkDiet(product, id) ?? [])
+  const dietFinding = dietFindings.find((f) => f.kind === 'conflict') ?? dietFindings[0]
+  if (dietFinding) consider('caution', dietFinding.rule)
 
   return result
 }

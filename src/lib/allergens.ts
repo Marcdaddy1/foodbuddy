@@ -170,7 +170,7 @@ const ALIASES: Readonly<Record<string, CanonicalAllergen>> = {
 export const ALLERGEN_WORDS: readonly string[] = Object.keys(ALIASES)
 
 /** Lowercases and folds accents, so `blé`, `œufs` and `nüsse` match their plain keys. */
-function fold(text: string): string {
+export function fold(text: string): string {
   return text
     .toLowerCase()
     .replace(/œ/g, 'oe')
