@@ -48,6 +48,8 @@ const offIngredientSchema = z
   .object({
     id: looseString,
     text: looseString,
+    is_in_taxonomy: looseNumber,
+    ingredients: z.unknown().optional(),
   })
   .loose()
 
@@ -264,6 +266,35 @@ export function splitIngredientsText(text: string): string[] {
     .filter((part) => part.length > 1)
 }
 
+/** OFF nests at most a few levels; the cap only guards against a broken payload. */
+const MAX_INGREDIENT_DEPTH = 10
+
+/**
+ * Flattens OFF's nested ingredient tree.
+ *
+ * WHY: OFF hands out an id even to text it does not recognise
+ * ("nl:Soep poeder", `is_in_taxonomy: 0`), so an id alone proves nothing here.
+ */
+function flattenOffIngredients(list: unknown, depth = 0): NormalizedIngredient[] {
+  if (!Array.isArray(list) || depth > MAX_INGREDIENT_DEPTH) return []
+  return list.flatMap((entry: unknown): NormalizedIngredient[] => {
+    const parsed = offIngredientSchema.safeParse(entry)
+    if (!parsed.success) return []
+    const { id, text, is_in_taxonomy: inTaxonomy, ingredients: nested } = parsed.data
+    const name = text ?? id?.replace(/^[a-z]{2,3}:/, '').replace(/-/g, ' ') ?? null
+    const children = flattenOffIngredients(nested, depth + 1)
+    if (!name) return children
+    const offId = inTaxonomy === 0 ? null : id
+    const classified = classifyIngredient(name, offId)
+    // "House filling (beef, onion)": the contents are listed, so the name of
+    // the mixture does not need to be recognised as well.
+    const contentsListed = children.length > 0 && !UNDISCLOSED_RE.test(name)
+    const riskClass =
+      classified.riskClass === 'unknown' && contentsListed ? 'benign' : classified.riskClass
+    return [{ name, offId, ...classified, riskClass }, ...children]
+  })
+}
+
 function ingredientsFromOff(product: OffProduct): NormalizedIngredient[] {
   const structured = (product.ingredients ?? [])
     .map((ing): NormalizedIngredient | null => {
@@ -340,6 +371,8 @@ export function normalizeOffProduct(
   const name = product.product_name ?? product.brands ?? 'Unknown product'
   const brand = product.brands?.split(',')[0]?.trim() ?? ''
   const ingredientsRaw = product.ingredients_text ?? null
+  const ingredients = ingredientsFromOff(product)
+  const nested = flattenOffIngredients(product.ingredients)
 
   return {
     barcode: product.code ?? barcode,
@@ -347,7 +380,8 @@ export function normalizeOffProduct(
     brand,
     categories: product.categories_tags.map(stripLocale),
     ingredientsRaw,
-    ingredients: ingredientsFromOff(product),
+    ingredients,
+    flatIngredients: nested.length > 0 ? nested : ingredients,
     nutriments: nutrimentsFromOff(product.nutriments ?? {}),
     novaGroup: normalizeNova(product.nova_group),
     additiveTags: cleanTagList(product.additives_tags),
@@ -404,6 +438,7 @@ export function normalizedFromProductRow(row: ProductRow, stale: boolean): Norma
     categories: row.categories.map(stripLocale),
     ingredientsRaw: row.ingredients_raw,
     ingredients,
+    flatIngredients: ingredients,
     nutriments: nutrimentsFromOff(nutrimentsObj),
     novaGroup: normalizeNova(row.nova_group),
     additiveTags: cleanTagList(stashedAdditives ?? additiveTagsFromText(row.ingredients_raw)),
