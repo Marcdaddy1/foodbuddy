@@ -11,6 +11,7 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as SignInRouteImport } from './routes/sign-in'
 import { Route as ScanRouteImport } from './routes/scan'
+import { Route as ResetPasswordRouteImport } from './routes/reset-password'
 import { Route as ProfileRouteImport } from './routes/profile'
 import { Route as ListsRouteImport } from './routes/lists'
 import { Route as HistoryRouteImport } from './routes/history'
@@ -25,6 +26,11 @@ const SignInRoute = SignInRouteImport.update({
 const ScanRoute = ScanRouteImport.update({
   id: '/scan',
   path: '/scan',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ResetPasswordRoute = ResetPasswordRouteImport.update({
+  id: '/reset-password',
+  path: '/reset-password',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ProfileRoute = ProfileRouteImport.update({
@@ -58,6 +64,7 @@ export interface FileRoutesByFullPath {
   '/history': typeof HistoryRoute
   '/lists': typeof ListsRoute
   '/profile': typeof ProfileRoute
+  '/reset-password': typeof ResetPasswordRoute
   '/scan': typeof ScanRoute
   '/sign-in': typeof SignInRoute
   '/product/$barcode': typeof ProductBarcodeRoute
@@ -67,6 +74,7 @@ export interface FileRoutesByTo {
   '/history': typeof HistoryRoute
   '/lists': typeof ListsRoute
   '/profile': typeof ProfileRoute
+  '/reset-password': typeof ResetPasswordRoute
   '/scan': typeof ScanRoute
   '/sign-in': typeof SignInRoute
   '/product/$barcode': typeof ProductBarcodeRoute
@@ -77,6 +85,7 @@ export interface FileRoutesById {
   '/history': typeof HistoryRoute
   '/lists': typeof ListsRoute
   '/profile': typeof ProfileRoute
+  '/reset-password': typeof ResetPasswordRoute
   '/scan': typeof ScanRoute
   '/sign-in': typeof SignInRoute
   '/product/$barcode': typeof ProductBarcodeRoute
@@ -88,6 +97,7 @@ export interface FileRouteTypes {
     | '/history'
     | '/lists'
     | '/profile'
+    | '/reset-password'
     | '/scan'
     | '/sign-in'
     | '/product/$barcode'
@@ -97,6 +107,7 @@ export interface FileRouteTypes {
     | '/history'
     | '/lists'
     | '/profile'
+    | '/reset-password'
     | '/scan'
     | '/sign-in'
     | '/product/$barcode'
@@ -106,6 +117,7 @@ export interface FileRouteTypes {
     | '/history'
     | '/lists'
     | '/profile'
+    | '/reset-password'
     | '/scan'
     | '/sign-in'
     | '/product/$barcode'
@@ -116,6 +128,7 @@ export interface RootRouteChildren {
   HistoryRoute: typeof HistoryRoute
   ListsRoute: typeof ListsRoute
   ProfileRoute: typeof ProfileRoute
+  ResetPasswordRoute: typeof ResetPasswordRoute
   ScanRoute: typeof ScanRoute
   SignInRoute: typeof SignInRoute
   ProductBarcodeRoute: typeof ProductBarcodeRoute
@@ -135,6 +148,13 @@ declare module '@tanstack/react-router' {
       path: '/scan'
       fullPath: '/scan'
       preLoaderRoute: typeof ScanRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/reset-password': {
+      id: '/reset-password'
+      path: '/reset-password'
+      fullPath: '/reset-password'
+      preLoaderRoute: typeof ResetPasswordRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/profile': {
@@ -180,6 +200,7 @@ const rootRouteChildren: RootRouteChildren = {
   HistoryRoute: HistoryRoute,
   ListsRoute: ListsRoute,
   ProfileRoute: ProfileRoute,
+  ResetPasswordRoute: ResetPasswordRoute,
   ScanRoute: ScanRoute,
   SignInRoute: SignInRoute,
   ProductBarcodeRoute: ProductBarcodeRoute,

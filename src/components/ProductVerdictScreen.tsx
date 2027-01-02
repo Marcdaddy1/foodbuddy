@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import {
-  ArrowLeft,
   CircleCheck,
   CircleMinus,
   CloudOff,
@@ -14,7 +13,9 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import { scoreProduct, type ScoreFlag } from '../lib/scoring'
-import { normalizedToScoringInput, type NormalizedIngredient } from '../lib/off'
+import { NUTRIENT_FLAG_THRESHOLDS } from '../lib/scoring/bands'
+import { isBeverage } from '../lib/scoring/categories'
+import { normalizedToScoringInput } from '../lib/off'
 import type { NutrimentsPer100 } from '../lib/scoring'
 import { useProductLookup, ProductNotFoundError } from '../hooks/useProductLookup'
 import { recordScan, useInvalidateScanHistory } from '../hooks/useScanHistory'
@@ -28,19 +29,21 @@ import {
   type Verdict,
 } from '../stores/dietary-profile'
 import { useAnnounce } from '../hooks/useAnnounce'
+import { useScreen } from '../hooks/useScreen'
+import { usePhoneScansStore } from '../stores/phone-scans'
 import { AllergySetupActions } from './AllergySetup'
 import { useProfileSyncStore, useProfileWarning } from '../lib/profile-sync'
 import { ProfileWarningBanner } from './ProfileWarningBanner'
 import { VerdictBanner } from './VerdictBanner'
 import { ScoreRing } from './ScoreRing'
 import { IngredientRow } from './IngredientRow'
-import { BottomSheet } from './BottomSheet'
+import { BackButton } from './BackButton'
 
 type TrafficLight = 'low' | 'medium' | 'high'
 
 const LIGHT_META: Record<TrafficLight, { label: string; Icon: LucideIcon; text: string; bg: string }> = {
   low: { label: 'Low', Icon: CircleCheck, text: 'text-verdict-safe', bg: 'bg-verdict-safe/10' },
-  medium: { label: 'Med', Icon: CircleMinus, text: 'text-verdict-caution', bg: 'bg-verdict-caution/10' },
+  medium: { label: 'Medium', Icon: CircleMinus, text: 'text-verdict-caution', bg: 'bg-verdict-caution/10' },
   high: { label: 'High', Icon: TriangleAlert, text: 'text-verdict-avoid', bg: 'bg-verdict-avoid/10' },
 }
 
@@ -58,8 +61,24 @@ const FLAG_META: Record<ScoreFlag['severity'], { text: string; bg: string; Icon:
 }
 
 /* ---------------------------------------------------------------------------
- * Nutrition rows (UK FSA per-100g food thresholds; null-safe for OFF gaps)
+ * Nutrition rows
  * ------------------------------------------------------------------------- */
+
+/**
+ * Low up to the first number, high above the second. UK front-of-pack limits,
+ * per 100g of food or 100ml of drink. For drinks, "high" sugar starts where our
+ * own score flags it (8g, stricter than the 11.25g on packs), so the two never
+ * disagree on one screen.
+ */
+const LIGHT_LIMITS = {
+  food: { fat: [3, 17.5], saturatedFat: [1.5, 5], sugars: [5, 22.5], salt: [0.3, 1.5] },
+  drink: {
+    fat: [1.5, 8.75],
+    saturatedFat: [0.75, 2.5],
+    sugars: [2.5, NUTRIENT_FLAG_THRESHOLDS.beverage.sugars],
+    salt: [0.3, 0.75],
+  },
+} as const
 
 interface NutrientDisplayRow {
   key: string
@@ -69,39 +88,22 @@ interface NutrientDisplayRow {
   light: TrafficLight | null
 }
 
-function light(value: number, low: number, high: number): TrafficLight {
-  if (value <= low) return 'low'
-  if (value > high) return 'high'
-  return 'medium'
-}
-
-function nutrientDisplayRows(n: NutrimentsPer100): NutrientDisplayRow[] {
+function nutrientDisplayRows(n: NutrimentsPer100, drink: boolean): NutrientDisplayRow[] {
+  const limits = LIGHT_LIMITS[drink ? 'drink' : 'food']
+  const light = (key: keyof typeof limits): TrafficLight | null => {
+    const value = n[key]
+    if (value === null) return null
+    const [low, high] = limits[key]
+    return value <= low ? 'low' : value > high ? 'high' : 'medium'
+  }
   return [
     { key: 'energy', label: 'Energy', unit: 'kcal', value: n.energyKcal, light: null },
-    { key: 'fat', label: 'Fat', unit: 'g', value: n.fat, light: n.fat === null ? null : light(n.fat, 3, 17.5) },
-    {
-      key: 'saturates',
-      label: 'Saturates',
-      unit: 'g',
-      value: n.saturatedFat,
-      light: n.saturatedFat === null ? null : light(n.saturatedFat, 1.5, 5),
-    },
+    { key: 'fat', label: 'Fat', unit: 'g', value: n.fat, light: light('fat') },
+    { key: 'saturates', label: 'Saturates', unit: 'g', value: n.saturatedFat, light: light('saturatedFat') },
     { key: 'carbohydrates', label: 'Carbohydrates', unit: 'g', value: n.carbohydrates, light: null },
-    {
-      key: 'sugars',
-      label: 'Sugars',
-      unit: 'g',
-      value: n.sugars,
-      light: n.sugars === null ? null : light(n.sugars, 5, 22.5),
-    },
+    { key: 'sugars', label: 'Sugars', unit: 'g', value: n.sugars, light: light('sugars') },
     { key: 'proteins', label: 'Protein', unit: 'g', value: n.proteins, light: null },
-    {
-      key: 'salt',
-      label: 'Salt',
-      unit: 'g',
-      value: n.salt,
-      light: n.salt === null ? null : light(n.salt, 0.3, 1.5),
-    },
+    { key: 'salt', label: 'Salt', unit: 'g', value: n.salt, light: light('salt') },
     { key: 'fiber', label: 'Fibre', unit: 'g', value: n.fiber, light: null },
   ]
 }
@@ -114,7 +116,7 @@ function CategoryBar({ label, value }: { label: string; value: number }) {
   const quality = value >= 60 ? 'Good' : value >= 40 ? 'Mixed' : 'Poor'
   return (
     <div>
-      <div className="flex items-baseline justify-between gap-2">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-2">
         <span className="text-sm font-medium text-ink">{label}</span>
         <span className="text-sm font-semibold tabular-nums text-ink-muted">
           <span className="font-bold text-ink">{quality}</span> · {value}/100
@@ -146,27 +148,14 @@ function ScreenShell({ children }: { children: React.ReactNode }) {
   )
 }
 
-function BackHeader({ title, subtitle }: { title?: string; subtitle?: string }) {
+function BackHeader({ title, subtitle }: { title: string; subtitle?: string }) {
+  useScreen(title)
   return (
-    <header className="flex items-center gap-2">
-      <Link
-        to="/scan"
-        aria-label="Back to scanner"
-        className="flex min-h-11 min-w-11 items-center justify-center rounded-xl text-ink transition-colors hover:bg-surface active:scale-[0.98]"
-      >
-        <ArrowLeft aria-hidden="true" size={24} strokeWidth={2} />
-      </Link>
-      <div className="min-w-0">
-        {title ? (
-          <h1 className="truncate text-xl font-bold text-ink">{title}</h1>
-        ) : (
-          <div className="h-6 w-40 animate-pulse rounded-md bg-ink/10" />
-        )}
-        {subtitle !== undefined ? (
-          <p className="truncate text-sm text-ink-muted">{subtitle}</p>
-        ) : (
-          <div className="mt-1 h-4 w-24 animate-pulse rounded-md bg-ink/10" />
-        )}
+    <header className="flex items-start gap-2">
+      <BackButton />
+      <div className="min-w-0 py-1.5">
+        <h1 className="text-xl font-bold break-words text-ink">{title}</h1>
+        {subtitle && <p className="text-sm break-words text-ink-muted">{subtitle}</p>}
       </div>
     </header>
   )
@@ -194,7 +183,7 @@ function LoadingSkeleton() {
   useAnnounce(message)
   return (
     <ScreenShell>
-      <BackHeader />
+      <BackHeader title="Looking it up" />
       <p className="min-h-10 text-sm text-ink-muted">{message}</p>
       <div aria-hidden="true" className="h-[92px] animate-pulse rounded-2xl bg-ink/10" />
       <div aria-hidden="true" className="h-[164px] animate-pulse rounded-2xl bg-surface shadow-[0_8px_32px_rgba(23,29,20,0.08)]" />
@@ -206,6 +195,7 @@ function LoadingSkeleton() {
 }
 
 function NotFoundState({ barcode }: { barcode: string }) {
+  useScreen('Product not found')
   useAnnounce("We don't know this product yet, so we haven't checked it.")
   return (
     <div className="mx-auto flex w-full max-w-md flex-col items-center gap-4 px-4 pb-[calc(96px+env(safe-area-inset-bottom))] pt-[calc(24px+env(safe-area-inset-top))] text-center">
@@ -213,16 +203,11 @@ function NotFoundState({ barcode }: { barcode: string }) {
       <h1 className="text-xl font-bold text-ink">We don't know this product yet</h1>
       <p className="text-sm text-ink-muted">
         Barcode <span className="font-semibold tabular-nums">{barcode}</span> isn't in Open Food
-        Facts or our catalog yet.
+        Facts yet.
       </p>
-      <button
-        type="button"
-        disabled
-        title="Community product submissions are coming soon"
-        className="min-h-11 rounded-xl bg-surface px-5 font-semibold text-ink-muted shadow-[0_8px_32px_rgba(23,29,20,0.08)] disabled:opacity-60"
-      >
-        Help us add it (coming soon)
-      </button>
+      <p className="text-sm font-semibold text-ink">
+        We haven't checked this product. Read the label before you eat it.
+      </p>
       <Link
         to="/scan"
         className="flex min-h-11 items-center gap-2 rounded-xl bg-brand-700 px-5 font-semibold text-on-brand transition-colors active:scale-[0.98]"
@@ -237,6 +222,7 @@ function NotFoundState({ barcode }: { barcode: string }) {
 function ErrorState({ barcode, onRetry }: { barcode: string; onRetry: () => void }) {
   const offline = typeof navigator !== 'undefined' && navigator.onLine === false
   const title = offline ? "You're offline" : "Couldn't look up this product"
+  useScreen(title)
   useAnnounce(`${title}. We haven't checked it. Read the label.`)
   return (
     <div className="mx-auto flex w-full max-w-md flex-col items-center gap-4 px-4 pb-[calc(96px+env(safe-area-inset-bottom))] pt-[calc(24px+env(safe-area-inset-top))] text-center">
@@ -312,11 +298,11 @@ function labelCaveat(verdict: Verdict, recordUpdatedAt: string | null): string |
  */
 export function ProductVerdictScreen({ barcode }: { barcode: string }) {
   const { data: product, error, isPending, refetch } = useProductLookup(barcode)
-  const { session } = useAuth()
+  const { session, loading: checkingSession } = useAuth()
   const profile = useVerdictProfile()
   const warning = useProfileWarning()
   const syncUserId = useProfileSyncStore((s) => s.userId)
-  const [selected, setSelected] = useState<NormalizedIngredient | null>(null)
+  const addPhoneScan = usePhoneScansStore((s) => s.addScan)
   const invalidateScanHistory = useInvalidateScanHistory()
 
   const score = useMemo(
@@ -325,11 +311,18 @@ export function ProductVerdictScreen({ barcode }: { barcode: string }) {
   )
   const verdict = useMemo(() => (product ? deriveVerdict(product, profile) : null), [product, profile])
 
-  // Persist one scan_history row per product view while signed in.
-  // Failures are ignored silently — history must never break the verdict.
+  // One history entry per product view: on the phone when signed out, in the
+  // account when signed in. If the account can't take it, the phone keeps it.
   const recordedKeyRef = useRef<string | null>(null)
   useEffect(() => {
-    if (!session || !product || !score || !verdict) return
+    if (checkingSession || !product || !score || !verdict) return
+    if (!session) {
+      const key = `phone:${product.barcode}`
+      if (recordedKeyRef.current === key) return
+      recordedKeyRef.current = key
+      addPhoneScan(product, score.score)
+      return
+    }
     // Wait until this user's saved profile has been looked up.
     if (syncUserId !== session.user.id || warning === 'checking') return
     const key = `${session.user.id}:${product.barcode}`
@@ -345,8 +338,9 @@ export function ProductVerdictScreen({ barcode }: { barcode: string }) {
       ruleVersion: score.ruleVersion,
     }).then((ok) => {
       if (ok) invalidateScanHistory()
+      else addPhoneScan(product, score.score)
     })
-  }, [session, syncUserId, warning, product, score, verdict, invalidateScanHistory])
+  }, [checkingSession, session, syncUserId, warning, product, score, verdict, invalidateScanHistory, addPhoneScan])
 
   if (isPending) return <LoadingSkeleton />
 
@@ -355,7 +349,8 @@ export function ProductVerdictScreen({ barcode }: { barcode: string }) {
     return <ErrorState barcode={barcode} onRetry={() => void refetch()} />
   }
 
-  const rows = nutrientDisplayRows(product.nutriments)
+  const drink = isBeverage(product.categories)
+  const rows = nutrientDisplayRows(product.nutriments, drink)
   const scoreResult = score as NonNullable<typeof score>
   const verdictResult = verdict as NonNullable<typeof verdict>
   const shownVerdict = warning ? verdictWhenInDoubt(verdictResult) : verdictResult
@@ -364,17 +359,17 @@ export function ProductVerdictScreen({ barcode }: { barcode: string }) {
   return (
     <ScreenShell>
       <Announce message={`${product.name}. ${verdictSentence(shownVerdict)}`} />
-      <BackHeader title={product.name} subtitle={product.brand || ' '} />
+      <BackHeader title={product.name} subtitle={product.brand} />
 
       {product.stale && (
         <p
           role="status"
-          className="flex items-start gap-2 rounded-xl border border-verdict-caution bg-verdict-caution/10 p-3 text-xs text-ink"
+          className="flex items-start gap-2 rounded-xl border border-verdict-caution bg-verdict-caution/10 p-3 text-sm text-ink"
         >
           <CloudOff aria-hidden="true" size={16} strokeWidth={2} className="mt-0.5 shrink-0 text-verdict-caution" />
           <span>
-            <span className="font-semibold">Showing cached data.</span> We couldn't reach Open Food
-            Facts — this snapshot is from {formatFetchedAt(product.fetchedAt)} and may be outdated.
+            <span className="font-semibold">Showing a saved copy.</span> We couldn't reach Open Food
+            Facts. This is from {formatFetchedAt(product.fetchedAt)} and may be out of date.
           </span>
         </p>
       )}
@@ -388,11 +383,14 @@ export function ProductVerdictScreen({ barcode }: { barcode: string }) {
         {askForAllergies && <AllergySetupActions />}
       </VerdictBanner>
 
-      <section className="flex items-center gap-4 rounded-2xl bg-surface p-4 shadow-[0_8px_32px_rgba(23,29,20,0.08)]">
+      <section className="flex flex-wrap items-center gap-4 rounded-2xl bg-surface p-4 shadow-[0_8px_32px_rgba(23,29,20,0.08)]">
         <ScoreRing score={scoreResult.score} />
-        <div className="min-w-0">
+        {/* Drops below the ring when the text is too big to sit beside it. */}
+        <div className="min-w-min max-w-full flex-[1_1_0%]">
           <div className="flex flex-wrap items-center gap-2">
-            <h2 className="font-heading text-base font-bold text-ink">Health score</h2>
+            <h2 className="font-heading text-base font-bold whitespace-nowrap text-ink">
+              Health score
+            </h2>
             {scoreResult.lowConfidence && (
               <span className="inline-flex items-center gap-1 rounded-full bg-ink/5 px-2 py-0.5 text-xs font-semibold text-ink-muted">
                 <Info aria-hidden="true" size={12} strokeWidth={2} />
@@ -404,8 +402,7 @@ export function ProductVerdictScreen({ barcode }: { barcode: string }) {
             {product.novaGroup ? NOVA_LABEL[product.novaGroup] : 'Processing level unknown'}
           </p>
           <p className="mt-2 text-xs text-ink-muted">
-            Deterministic score (rules {scoreResult.ruleVersion}) — computed on your device, never
-            by AI.
+            Worked out on your phone from fixed rules, never by AI. Rules {scoreResult.ruleVersion}.
           </p>
         </div>
       </section>
@@ -439,14 +436,19 @@ export function ProductVerdictScreen({ barcode }: { barcode: string }) {
         <h2 className="font-heading text-base font-bold text-ink">Ingredients</h2>
         {product.ingredients.length > 0 ? (
           <>
-            <p className="mt-0.5 text-xs text-ink-muted">Tap an ingredient for details.</p>
-            <ul className="mt-2 flex flex-col gap-1">
+            <ul className="mt-1 flex flex-col divide-y divide-ink/10">
               {product.ingredients.map((ingredient, index) => (
                 <li key={`${ingredient.name}-${index}`}>
-                  <IngredientRow ingredient={ingredient} onSelect={setSelected} />
+                  <IngredientRow ingredient={ingredient} />
                 </li>
               ))}
             </ul>
+            {product.ingredients.some((i) => i.riskClass === 'unknown') && (
+              <p className="mt-2 text-sm text-ink-muted">
+                Unverified means we couldn&apos;t match that ingredient. If you have allergies, we
+                treat it with caution.
+              </p>
+            )}
           </>
         ) : (
           <p className="mt-2 text-sm text-ink-muted">
@@ -457,39 +459,39 @@ export function ProductVerdictScreen({ barcode }: { barcode: string }) {
       </section>
 
       <section className="rounded-2xl bg-surface p-4 shadow-[0_8px_32px_rgba(23,29,20,0.08)]">
-        <h2 className="font-heading text-base font-bold text-ink">Nutrition per 100g</h2>
-        <table className="mt-2 w-full text-sm">
-          <thead className="sr-only">
-            <tr>
-              <th>Nutrient</th>
-              <th>Amount</th>
-              <th>Level</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((row) => (
-              <tr key={row.key} className="border-t border-ink/10 first:border-t-0">
-                <td className="py-2.5 text-ink">{row.label}</td>
-                <td className="py-2.5 text-right font-medium tabular-nums text-ink">
-                  {row.value === null ? '—' : `${row.value}${row.unit}`}
-                </td>
-                <td className="w-20 py-2.5 pl-3 text-right">
-                  {row.light && (
+        <h2 className="font-heading text-base font-bold text-ink">
+          Nutrition per {drink ? '100ml' : '100g'}
+        </h2>
+        <ul className="mt-1 divide-y divide-ink/10 text-sm">
+          {rows.map((row) => {
+            const level = row.light && LIGHT_META[row.light]
+            return (
+              <li key={row.key} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2.5">
+                <span className="flex-1 text-ink">{row.label}</span>
+                <span className="font-medium tabular-nums text-ink">
+                  {row.value === null ? (
+                    <>
+                      <span aria-hidden="true">—</span>
+                      <span className="sr-only">not known</span>
+                    </>
+                  ) : (
+                    `${row.value}${row.unit}`
+                  )}
+                </span>
+                <span className="min-w-[5.5rem] text-right">
+                  {level && (
                     <span
-                      className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-semibold ${LIGHT_META[row.light].bg} ${LIGHT_META[row.light].text}`}
+                      className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-semibold ${level.bg} ${level.text}`}
                     >
-                      {(() => {
-                        const { Icon } = LIGHT_META[row.light]
-                        return <Icon aria-hidden="true" size={14} strokeWidth={2} />
-                      })()}
-                      {LIGHT_META[row.light].label}
+                      <level.Icon aria-hidden="true" size={14} strokeWidth={2} />
+                      {level.label}
                     </span>
                   )}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+                </span>
+              </li>
+            )
+          })}
+        </ul>
       </section>
 
       <p className="flex items-start gap-2 px-1 text-xs text-ink-muted">
@@ -506,32 +508,6 @@ export function ProductVerdictScreen({ barcode }: { barcode: string }) {
       <footer className="rounded-2xl border border-ink/10 bg-surface p-3 text-center text-xs text-ink-muted">
         Informational only, not medical advice. Always check the physical label.
       </footer>
-
-      {selected && (
-        <BottomSheet title={selected.name} onClose={() => setSelected(null)}>
-          <div className="flex flex-col gap-3 pb-2 text-sm">
-            {selected.allergenTags.length > 0 && (
-              <p className="text-ink">
-                Mapped allergens:{' '}
-                <span className="font-semibold">
-                  {selected.allergenTags.map((tag) => tag.replace(/^en:/, '')).join(', ')}
-                </span>
-              </p>
-            )}
-            {selected.riskClass === 'unknown' && (
-              <p className="text-ink-muted">
-                We couldn't fully verify this ingredient, so it's treated conservatively if you
-                have allergies.
-              </p>
-            )}
-            <p className="rounded-xl bg-surface-muted p-3 text-xs text-ink-muted">
-              <span className="font-semibold text-ink">Explanation coming soon.</span> AI-drafted,
-              clinician-reviewed ingredient explanations arrive in a later phase — they never
-              affect scores or verdicts.
-            </p>
-          </div>
-        </BottomSheet>
-      )}
     </ScreenShell>
   )
 }

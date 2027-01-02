@@ -13,10 +13,10 @@
 
 // Canonical RiskClass now lives with the real-data normalizer; re-exported
 // here so existing imports keep working.
-export type { RiskClass } from './off/types'
-import type { RiskClass } from './off/types'
-import { scoreProduct, gradeForScore } from './scoring'
-import type { ScoringInput, GradeBand } from './scoring/types'
+export type { RiskClass } from '../lib/off/types'
+import type { RiskClass } from '../lib/off/types'
+import { scoreProduct, gradeForScore } from '../lib/scoring'
+import type { ScoringInput, GradeBand } from '../lib/scoring/types'
 
 // Re-exported so the band ladder has exactly ONE definition. A second copy
 // here used to drive ScoreRing, Home and History — including real Supabase

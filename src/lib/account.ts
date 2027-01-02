@@ -12,6 +12,10 @@ import {
   pickProfile,
   useDietaryProfileStore,
 } from '../stores/dietary-profile'
+import { LISTS_STORAGE_KEY, useListsStore } from '../stores/lists'
+import { PHONE_SCANS_STORAGE_KEY, usePhoneScansStore } from '../stores/phone-scans'
+
+export const SUPPORT_EMAIL = 'contact@aegeanpulse.com'
 
 export type AccountActionResult =
   | { ok: true }
@@ -25,8 +29,12 @@ export type AccountActionResult =
 export function clearLocalPersonalData(): void {
   // Memory first: the store writes itself back to storage on its next change.
   useDietaryProfileStore.getState().reset()
+  usePhoneScansStore.getState().clearScans()
+  useListsStore.getState().clearLists()
   try {
     localStorage.removeItem(DIETARY_PROFILE_STORAGE_KEY)
+    localStorage.removeItem(PHONE_SCANS_STORAGE_KEY)
+    localStorage.removeItem(LISTS_STORAGE_KEY)
   } catch {
     // Private-mode / storage-disabled browsers: nothing persisted, nothing to clear.
   }
@@ -61,8 +69,7 @@ export async function deleteAccount(): Promise<AccountActionResult> {
     if (error) {
       return {
         ok: false,
-        message:
-          'We could not delete your account just now. Check your connection and try again, or email support.',
+        message: `We could not delete your account just now. Check your connection and try again, or email ${SUPPORT_EMAIL}.`,
       }
     }
   } catch {
@@ -96,6 +103,9 @@ export interface ExportedData {
   /** The copy on this phone, which may hold edits not saved yet. */
   dietaryProfileOnThisDevice: unknown
   scanHistory: unknown[]
+  /** Scans and lists that only exist on this phone. */
+  scansOnThisDevice: unknown[]
+  listsOnThisDevice: unknown[]
   favorites: unknown[]
   lists: unknown[]
   listItems: unknown[]
@@ -156,6 +166,15 @@ export async function exportMyData(): Promise<
           ? null
           : pickProfile(useDietaryProfileStore.getState()),
         scanHistory: history.data ?? [],
+        scansOnThisDevice: usePhoneScansStore
+          .getState()
+          .scans.map(({ barcode, scannedAt, score, product }) => ({
+            barcode,
+            scannedAt,
+            score,
+            name: product?.name ?? null,
+          })),
+        listsOnThisDevice: useListsStore.getState().lists,
         favorites: favorites.data ?? [],
         lists: lists.data ?? [],
         listItems: listItems.data ?? [],
@@ -163,33 +182,5 @@ export async function exportMyData(): Promise<
     }
   } catch {
     return { ok: false, message: 'Could not build your export. Try again.' }
-  }
-}
-
-/**
- * Offers the export to the user as a file.
- *
- * Returns false when the browser/WebView blocks the download — Android
- * WebViews routinely swallow blob downloads — so the caller can fall back to
- * copy-to-clipboard rather than leaving the user with a button that silently
- * does nothing.
- */
-export function downloadJson(filename: string, payload: unknown): boolean {
-  try {
-    const blob = new Blob([JSON.stringify(payload, null, 2)], {
-      type: 'application/json',
-    })
-    const url = URL.createObjectURL(blob)
-    const anchor = document.createElement('a')
-    anchor.href = url
-    anchor.download = filename
-    document.body.appendChild(anchor)
-    anchor.click()
-    anchor.remove()
-    // Revoke on the next tick so the download has taken the reference.
-    setTimeout(() => URL.revokeObjectURL(url), 0)
-    return true
-  } catch {
-    return false
   }
 }

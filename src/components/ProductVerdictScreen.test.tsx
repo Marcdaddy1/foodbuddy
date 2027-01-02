@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
@@ -12,6 +12,7 @@ import {
 import { Announcer } from './Announcer'
 import { ProductVerdictScreen } from './ProductVerdictScreen'
 import { useDietaryProfileStore } from '../stores/dietary-profile'
+import { usePhoneScansStore } from '../stores/phone-scans'
 import { useProfileSyncStore, type ProfileSyncStatus } from '../lib/profile-sync'
 import { OFF_NOT_FOUND, OFF_NUTELLA } from '../lib/off/__fixtures__/off-fixtures'
 import type { ProductRow } from '../lib/off'
@@ -109,6 +110,7 @@ describe('ProductVerdictScreen', () => {
     vi.clearAllMocks()
     vi.stubGlobal('fetch', fetchMock)
     useDietaryProfileStore.getState().reset()
+    usePhoneScansStore.getState().clearScans()
     useProfileSyncStore.setState({ status: 'signed-out', userId: null, confirmedFor: null })
     // Default: no cache row, signed out, cache write succeeds.
     mocks.maybeSingle.mockResolvedValue({ data: null, error: null })
@@ -179,16 +181,45 @@ describe('ProductVerdictScreen', () => {
     expect(await banner()).toHaveTextContent('Contains milk — your allergy')
   })
 
-  it('opens the ingredient sheet with the "Explanation coming soon" fallback', async () => {
-    const user = userEvent.setup()
+  it('names the allergen beside the ingredient, with nothing to tap', async () => {
     renderVerdict('3017620422003')
+    const row = (await screen.findByText(/skimmed milk powder/i)).closest('li')
+    expect(row).toHaveTextContent(/contains milk/i)
+    expect(screen.queryByRole('button', { name: /skimmed milk powder/i })).not.toBeInTheDocument()
+    expect(screen.queryByText(/coming soon/i)).not.toBeInTheDocument()
+  })
 
-    await user.click(await screen.findByRole('button', { name: /skimmed milk powder/i }))
+  it('judges drinks by drink limits, per 100ml', async () => {
+    const cola = {
+      ...OFF_NUTELLA,
+      product: {
+        ...OFF_NUTELLA.product,
+        categories_tags: ['en:beverages', 'en:sodas'],
+        nutriments: { 'energy-kcal_100g': 42, sugars_100g: 10.6, salt_100g: 0, fat_100g: 0, 'saturated-fat_100g': 0 },
+      },
+    }
+    fetchMock.mockResolvedValue(jsonResponse(cola))
+    renderVerdict('3017620422003')
+    expect(await screen.findByRole('heading', { name: 'Nutrition per 100ml' })).toBeInTheDocument()
+    expect(screen.getByText('Sugars').closest('li')).toHaveTextContent('10.6gHigh')
+    expect(screen.getByText('High sugar')).toBeInTheDocument()
+  })
 
-    const sheet = screen.getByRole('dialog')
-    expect(sheet).toHaveTextContent(/explanation coming soon/i)
-    expect(sheet).toHaveTextContent(/never\s+affect scores or verdicts/i)
-    expect(sheet).toHaveTextContent(/milk/i)
+  it('keeps the scan on the phone when signed out, or when the account refuses it', async () => {
+    renderVerdict('3017620422003')
+    await banner()
+    await waitFor(() => expect(usePhoneScansStore.getState().scans).toHaveLength(1))
+    expect(mocks.insert).not.toHaveBeenCalled()
+
+    cleanup()
+    usePhoneScansStore.getState().clearScans()
+    fetchMock.mockResolvedValue(jsonResponse(OFF_NUTELLA))
+    mocks.getSession.mockResolvedValue({ data: { session: { user: { id: 'user-1' } } } })
+    mocks.insert.mockResolvedValue({ error: { message: 'down' } })
+    useProfileSyncStore.setState({ status: 'saved', userId: 'user-1', confirmedFor: 'user-1' })
+    renderVerdict('3017620422003')
+    await waitFor(() => expect(usePhoneScansStore.getState().scans).toHaveLength(1))
+    expect(mocks.insert).toHaveBeenCalledOnce()
   })
 
   it('shows a friendly not-found state for an unknown barcode', async () => {
@@ -196,7 +227,8 @@ describe('ProductVerdictScreen', () => {
     renderVerdict('0000000000000')
 
     expect(await screen.findByText(/we don't know this product yet/i)).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /help us add it/i })).toBeDisabled()
+    expect(screen.getByText(/we haven't checked this product/i)).toBeInTheDocument()
+    expect(screen.queryByText(/coming soon/i)).not.toBeInTheDocument()
   })
 
   it('shows the error state with a retry button when OFF is unreachable', async () => {
@@ -209,7 +241,7 @@ describe('ProductVerdictScreen', () => {
     expect(screen.getByRole('button', { name: /retry/i })).toBeInTheDocument()
   }, 10_000)
 
-  it('serves stale cached data with a "showing cached data" banner when OFF is down', async () => {
+  it('serves a stale saved copy, and says so, when OFF is down', async () => {
     mocks.maybeSingle.mockResolvedValue({ data: staleRow(), error: null })
     fetchMock.mockRejectedValue(new TypeError('Failed to fetch'))
     renderVerdict('3017620422003')
@@ -217,7 +249,7 @@ describe('ProductVerdictScreen', () => {
     expect(
       await screen.findByRole('heading', { name: 'Nutella (cached)' }, { timeout: 5000 }),
     ).toBeInTheDocument()
-    expect(screen.getByText(/showing cached data/i)).toBeInTheDocument()
+    expect(screen.getByText(/showing a saved copy/i)).toBeInTheDocument()
   }, 10_000)
 
   describe('when the dietary profile may be incomplete', () => {

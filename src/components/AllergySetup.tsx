@@ -17,7 +17,7 @@ export function AllergySetupActions() {
       <button
         type="button"
         onClick={() => setNoAllergies(true)}
-        className="min-h-11 rounded-xl border border-ink/50 px-4 text-sm font-semibold text-ink transition-transform active:scale-[0.98]"
+        className="min-h-11 rounded-xl border border-outline px-4 text-sm font-semibold text-ink transition-transform active:scale-[0.98]"
       >
         I have none
       </button>

@@ -18,8 +18,8 @@ Regenerate the published page after any edit: `node scripts/build-public-pages.m
 
 ---
 
-**Last updated:** 1 January 2027
-**Effective:** 1 January 2027
+**Last updated:** 2 January 2027
+**Effective:** 2 January 2027
 
 ## Who we are
 
@@ -62,17 +62,23 @@ Questions, requests, or complaints: **contact@aegeanpulse.com**
   account, and it is excluded from all analytics and crash reporting.
 
 ### When you use the app
-- **Scan history** — the barcodes you scan, with the verdict and score at the
-  time. Stored against your account only when signed in. Legal basis: contract.
-- **Lists, favourites, and notes** you create. Legal basis: contract.
+- **Scan history, signed in** — the barcodes you scan, with the verdict and score
+  at the time, stored in your account. If your account can't be reached, that scan
+  is kept on your phone instead. Legal basis: contract.
+- **Scan history, signed out** — your latest 50 scans, kept only on your phone. We
+  never receive them, and they are not added to your account if you sign in later.
+  Clear them at any time: History → Clear scans on this phone.
+- **Shopping lists** — kept only on your phone. We never receive them.
+- **Phone backups** — on Android, the app's data is left out of Google backups and
+  is not copied when you move to a new phone.
 
 ### Diagnostics and analytics (only with your consent)
 - **Crash reports and performance diagnostics** (via Sentry) to find and fix
   faults.
 - **Product analytics** (via PostHog) — which screens are used and whether scans
-  succeed, so we can improve the app. Legal basis: consent. You are asked on
-  first use and can change your answer in Settings. Your dietary data is never
-  included.
+  succeed, so we can improve the app. Legal basis: consent. It is off
+  until you turn it on in Profile, and you can turn it off there at any time. Your
+  dietary data is never included.
 
 ### Your camera
 Barcode scanning happens **entirely on your device**. Camera frames are never
@@ -92,7 +98,7 @@ We use these service providers, who process data strictly on our instructions:
 
 | Provider | What they handle | Where |
 |---|---|---|
-| Supabase | Account, dietary profile, history, lists | European Union |
+| Supabase | Account, dietary profile, scan history | European Union |
 | Sentry | Crash and performance diagnostics | European Union |
 | PostHog | Product analytics, only if you consent | European Union |
 | Open Food Facts | Receives the barcode you scanned, with no information about you | European Union |
@@ -120,8 +126,9 @@ You can delete your account and all associated personal data:
 - **In the app:** Profile → Account → Delete account.
 - **On the web:** https://marcdaddy1.github.io/foodbuddy/delete-account/
 
-Deletion is permanent and removes your profile, dietary data, scan history,
-lists, favourites, and notes. It is not a deactivation.
+Deletion is permanent and removes your account, saved dietary profile and scan
+history. It is not a deactivation. Deleting in the app also clears the profile, scans
+and lists on that phone. If you ask us by email, remove the app to clear those.
 
 ## Your rights
 

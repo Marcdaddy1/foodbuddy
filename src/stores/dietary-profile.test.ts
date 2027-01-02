@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { deriveVerdict, useDietaryProfileStore, type VerdictInput } from './dietary-profile'
-import { findProduct, type MockProduct } from '../lib/mock-catalog'
+import { findProduct, type MockProduct } from '../test/mock-catalog'
 
 const EMPTY_PROFILE: VerdictInput = {
   allergies: [],
@@ -81,7 +81,7 @@ describe('deriveVerdict', () => {
       }),
     )
     expect(result.verdict).toBe('avoid')
-    expect(result.rule).toBe('Contains gluten (wheat) — your allergy')
+    expect(result.rule).toBe('Contains wheat or gluten — your allergy')
   })
 
   it('returns Avoid for a custom avoid-list match (case-insensitive)', () => {
@@ -189,7 +189,7 @@ describe('deriveVerdict with NormalizedProduct-shaped input (real OFF data)', ()
       }),
     )
     expect(result.verdict).toBe('avoid')
-    expect(result.rule).toBe('Contains gluten (wheat) — your allergy')
+    expect(result.rule).toBe('Contains wheat or gluten — your allergy')
   })
 
   it('intolerances match ingredient-level allergen tags from normalized data', () => {

@@ -14,7 +14,7 @@ const PRIVACY_URL = 'https://marcdaddy1.github.io/foodbuddy/privacy/'
 const primary =
   'min-h-11 rounded-xl bg-brand-700 px-4 text-sm font-semibold text-on-brand transition-colors active:scale-[0.98] disabled:opacity-60'
 const secondary =
-  'min-h-11 rounded-xl border border-ink/15 px-4 text-sm font-semibold text-ink transition-colors hover:bg-surface-muted active:scale-[0.98] disabled:opacity-60'
+  'min-h-11 rounded-xl border border-outline px-4 text-sm font-semibold text-ink transition-colors hover:bg-surface-muted active:scale-[0.98] disabled:opacity-60'
 const danger =
   'min-h-11 rounded-xl bg-danger-500 px-4 text-sm font-semibold text-on-danger transition-colors active:scale-[0.98] disabled:opacity-60'
 
