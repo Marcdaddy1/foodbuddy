@@ -3,7 +3,10 @@ import { createFileRoute, Link, useNavigate } from '@tanstack/react-router'
 import { Plus, X, LogIn, ChevronRight, Download, Trash2 } from 'lucide-react'
 import { DeleteAccountDialog } from '../components/DeleteAccountDialog'
 import { ProfileSyncCard } from '../components/ProfileSyncCard'
-import { downloadJson, exportMyData } from '../lib/account'
+import { exportMyData, SUPPORT_EMAIL } from '../lib/account'
+import { fieldClass } from '../components/styles'
+import { useScreen } from '../hooks/useScreen'
+import { saveExport, type SaveResult } from '../lib/save-file'
 import { otherForm } from '../lib/avoid-list'
 import {
   ALLERGEN_OPTIONS,
@@ -22,6 +25,16 @@ export const Route = createFileRoute('/profile')({
 
 /** Keep in sync with package.json — surfaced here until Capacitor App.getInfo() wires in. */
 const APP_VERSION = '1.0.0'
+
+const EXPORT_MESSAGE: Record<SaveResult, { status: 'error' | 'done'; message: string }> = {
+  downloaded: { status: 'done', message: 'Downloaded as foodbuddy-my-data.json.' },
+  shared: { status: 'done', message: 'Sent to the app you picked.' },
+  cancelled: { status: 'done', message: 'Cancelled. Nothing was saved.' },
+  failed: {
+    status: 'error',
+    message: `We couldn't save the file. Try again, or email ${SUPPORT_EMAIL} for a copy.`,
+  },
+}
 
 function SectionCard({ title, hint, children }: { title: string; hint?: string; children: React.ReactNode }) {
   return (
@@ -50,7 +63,7 @@ function TogglePill({
       className={`min-h-11 rounded-full border px-3.5 py-2 text-sm font-semibold transition-colors active:scale-[0.98] ${
         active
           ? 'border-brand-700 bg-brand-700 text-on-brand'
-          : 'border-ink/15 bg-surface text-ink hover:border-brand-400'
+          : 'border-outline bg-surface text-ink hover:border-brand-700'
       }`}
     >
       {label}
@@ -84,7 +97,7 @@ function MayContainChoice({
         {options.map(({ value, text }) => (
           <label
             key={text}
-            className="flex min-h-11 cursor-pointer items-center gap-2 rounded-xl border border-ink/50 px-3 text-sm font-semibold text-ink has-checked:border-brand-700 has-checked:bg-brand-700/10"
+            className="flex min-h-11 cursor-pointer items-center gap-2 rounded-xl border border-outline px-3 text-sm font-semibold text-ink has-checked:border-brand-700 has-checked:bg-brand-700/10"
           >
             <input
               type="radio"
@@ -102,6 +115,7 @@ function MayContainChoice({
 }
 
 function ProfileScreen() {
+  useScreen('Profile')
   const navigate = useNavigate()
   const { session, loading, isConfigured, signOut } = useAuth()
   const [showDelete, setShowDelete] = useState(false)
@@ -141,16 +155,7 @@ function ProfileScreen() {
       setExportState({ status: 'error', message: result.message })
       return
     }
-    const saved = downloadJson('foodbuddy-my-data.json', result.data)
-    setExportState(
-      saved
-        ? { status: 'done', message: 'Downloaded as foodbuddy-my-data.json.' }
-        : {
-            status: 'error',
-            message:
-              'Your browser blocked the download. Try again from the web version, or email support for a copy.',
-          },
-    )
+    setExportState(EXPORT_MESSAGE[await saveExport(result.data)])
   }
 
   return (
@@ -167,7 +172,7 @@ function ProfileScreen() {
 
       <SectionCard
         title="Allergies"
-        hint="Tap to toggle. Products containing these get an Avoid verdict."
+        hint="Products containing these get an Avoid verdict. If you have coeliac disease, choose Wheat or gluten."
       >
         <div className="flex flex-wrap gap-2">
           {ALLERGEN_OPTIONS.map((option) => (
@@ -248,7 +253,7 @@ function ProfileScreen() {
             placeholder="e.g. palm oil"
             value={avoidInput}
             onChange={(e) => setAvoidInput(e.target.value)}
-            className="min-h-12 w-full rounded-xl border border-ink/15 bg-surface px-4 text-base text-ink placeholder:text-ink-muted focus:border-brand-400 focus:outline-none"
+            className={fieldClass}
           />
           <button
             type="submit"
@@ -262,13 +267,13 @@ function ProfileScreen() {
           <ul className="mt-3 flex flex-wrap gap-2">
             {customAvoid.map((term) => (
               <li key={term}>
-                <span className="inline-flex min-h-11 items-center gap-1 rounded-full border border-ink/15 bg-surface-muted py-1 pl-3.5 pr-1 text-sm font-medium text-ink">
-                  {term}
+                <span className="inline-flex min-h-11 max-w-full items-center rounded-full border border-ink/15 bg-surface-muted pl-3.5 text-sm font-medium text-ink">
+                  <span className="min-w-0 break-words">{term}</span>
                   <button
                     type="button"
                     aria-label={`Remove ${term} from avoid list`}
                     onClick={() => removeCustomAvoid(term)}
-                    className="flex min-h-9 min-w-9 items-center justify-center rounded-full text-ink-muted transition-colors hover:text-danger-500"
+                    className="flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-full text-ink-muted transition-colors hover:text-danger-500"
                   >
                     <X aria-hidden="true" size={16} strokeWidth={2} />
                   </button>
@@ -288,7 +293,7 @@ function ProfileScreen() {
         ) : session ? (
           <div className="flex flex-col gap-3">
             <div className="flex items-center justify-between gap-3">
-              <p className="min-w-0 truncate text-sm text-ink">
+              <p className="min-w-0 text-sm break-words text-ink">
                 Signed in as <span className="font-semibold">{session.user.email}</span>
               </p>
               <button
@@ -313,7 +318,7 @@ function ProfileScreen() {
                     {exportState.status === 'working' ? 'Preparing your data…' : 'Export my data'}
                   </span>
                   <span className="block text-xs text-ink-muted">
-                    Downloads everything on your account as a JSON file.
+                    One file with everything in your account and on this phone.
                   </span>
                 </span>
               </button>
@@ -339,7 +344,7 @@ function ProfileScreen() {
                     Delete my account
                   </span>
                   <span className="block text-xs text-ink-muted">
-                    Permanently removes your account and all its data.
+                    Removes your account and its data for good.
                   </span>
                 </span>
               </button>
@@ -357,7 +362,7 @@ function ProfileScreen() {
                   {isConfigured ? 'Sign in' : 'Sign in (Supabase not configured)'}
                 </span>
                 <span className="block text-xs text-ink-muted">
-                  Sync your profile and history across devices.
+                  Keep your scans, and your profile if you choose, in your account.
                 </span>
               </span>
             </span>
@@ -380,7 +385,7 @@ function ProfileScreen() {
           {consent === 'granted' ? (
             <button
               type="button"
-              className="min-h-11 rounded-xl border border-ink/15 px-4 text-sm font-semibold text-ink transition-colors hover:border-danger-500 hover:text-danger-500 active:scale-[0.98]"
+              className="min-h-11 rounded-xl border border-outline px-4 text-sm font-semibold text-ink transition-colors hover:border-danger-500 hover:text-danger-500 active:scale-[0.98]"
               onClick={() => {
                 denyConsent()
                 disableAnalytics()
@@ -394,7 +399,7 @@ function ProfileScreen() {
               className="min-h-11 rounded-xl bg-brand-700 px-4 text-sm font-semibold text-on-brand transition-colors active:scale-[0.98]"
               onClick={() => {
                 grantConsent()
-                initAnalytics()
+                void initAnalytics()
               }}
             >
               Allow

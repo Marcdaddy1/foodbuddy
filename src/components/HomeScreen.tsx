@@ -4,9 +4,9 @@ import { ScanLine, History, ListChecks, CircleUserRound, ChevronRight, LogIn } f
 import { useAuth } from '../hooks/useAuth'
 import { useCurrentVerdict, useScanHistory } from '../hooks/useScanHistory'
 import { AllergySetupCard } from './AllergySetup'
-import { ConsentBanner } from './ConsentBanner'
 import { VerdictChip } from './VerdictBanner'
-import { findProduct, gradeBand, MOCK_SCANS } from '../lib/mock-catalog'
+import { useScreen } from '../hooks/useScreen'
+import { gradeForScore } from '../lib/scoring'
 
 function greetingForHour(hour: number): string {
   if (hour < 12) return 'Good morning'
@@ -19,8 +19,9 @@ function greetingForHour(hour: number): string {
  * be tested without the generated route tree.
  */
 export function HomeScreen() {
+  useScreen('FoodBuddy')
   const { session, loading, isConfigured, signOut } = useAuth()
-  const { data: realScans } = useScanHistory(session?.user.id, 10)
+  const { scans, loading: loadingScans, failed, retry } = useScanHistory(session?.user.id, 10)
   const currentVerdict = useCurrentVerdict()
   const [crash, setCrash] = useState(false)
 
@@ -29,11 +30,6 @@ export function HomeScreen() {
     // (errors thrown inside event handlers bypass React error boundaries).
     throw new Error('FoodBuddy test crash — verifying Sentry wiring')
   }
-
-  const mockScans = MOCK_SCANS.map((scan) => ({
-    scan,
-    product: findProduct(scan.barcode),
-  })).filter((entry) => entry.product !== undefined)
 
   return (
     <div className="mx-auto flex w-full max-w-md flex-col gap-4 px-4 pb-[calc(96px+env(safe-area-inset-bottom))] pt-[calc(16px+env(safe-area-inset-top))]">
@@ -82,77 +78,69 @@ export function HomeScreen() {
       <section aria-label="Recent scans">
         <div className="flex items-baseline justify-between">
           <h2 className="font-heading text-base font-bold text-ink">Recent scans</h2>
-          <Link to="/history" className="flex min-h-11 items-center text-sm font-semibold text-brand-700">
+          <Link to="/history" className="flex min-h-11 min-w-11 items-center justify-end text-sm font-semibold text-brand-700">
             See all
           </Link>
         </div>
-        {session ? (
-          realScans && realScans.length > 0 ? (
-            <div className="-mx-4 mt-1 flex gap-3 overflow-x-auto px-4 pb-2">
-              {realScans.map((entry) => (
-                <Link
-                  key={entry.id}
-                  to="/product/$barcode"
-                  params={{ barcode: entry.barcode }}
-                  className="w-40 shrink-0 rounded-2xl bg-surface p-4 shadow-[0_8px_32px_rgba(23,29,20,0.08)] transition-transform active:scale-[0.98]"
-                >
-                  <p className="truncate text-sm font-semibold text-ink">
-                    {entry.product?.name ?? `Barcode ${entry.barcode}`}
-                  </p>
-                  <p className="truncate text-xs text-ink-muted">{entry.product?.brand || ' '}</p>
-                  <p className="mt-2 text-lg font-bold tabular-nums text-ink">
-                    {entry.score !== null ? (
-                      <>
-                        {entry.score}
-                        <span className="text-xs font-semibold text-ink-muted">
-                          {' '}
-                          · {gradeBand(entry.score)}
-                        </span>
-                      </>
-                    ) : (
-                      '—'
-                    )}
-                  </p>
-                  <div className="mt-1.5">
-                    <VerdictChip verdict={currentVerdict(entry.product)} />
-                  </div>
-                </Link>
-              ))}
-            </div>
-          ) : (
-            <p className="mt-1 rounded-2xl bg-surface p-4 text-sm text-ink-muted shadow-[0_8px_32px_rgba(23,29,20,0.08)]">
-              No scans yet — scan your first product and it'll show up here.
+        {failed && (
+          <div role="alert" className="mt-1 rounded-2xl bg-surface p-4 shadow-[0_8px_32px_rgba(23,29,20,0.08)]">
+            <p className="text-sm text-ink">
+              We couldn&apos;t load the scans in your account. They&apos;re still there.
+            </p>
+            <button
+              type="button"
+              onClick={retry}
+              className="min-h-11 text-sm font-semibold text-brand-700 underline underline-offset-2"
+            >
+              Try again
+            </button>
+          </div>
+        )}
+        {scans.length > 0 ? (
+          <div className="-mx-4 mt-1 flex gap-3 overflow-x-auto px-4 pb-2">
+            {scans.map((scan) => (
+              <Link
+                key={scan.id}
+                to="/product/$barcode"
+                params={{ barcode: scan.barcode }}
+                className="flex w-40 shrink-0 flex-col rounded-2xl bg-surface p-4 shadow-[0_8px_32px_rgba(23,29,20,0.08)] transition-transform active:scale-[0.98]"
+              >
+                <p className="line-clamp-2 text-sm font-semibold break-words text-ink">
+                  {scan.product?.name ?? `Barcode ${scan.barcode}`}
+                </p>
+                {scan.product?.brand && (
+                  <p className="truncate text-xs text-ink-muted">{scan.product.brand}</p>
+                )}
+                <p className="mt-auto pt-2 text-lg font-bold tabular-nums text-ink">
+                  {scan.score !== null ? (
+                    <>
+                      {scan.score}
+                      <span className="text-xs font-semibold text-ink-muted">
+                        {' '}
+                        · {gradeForScore(scan.score)}
+                      </span>
+                    </>
+                  ) : (
+                    '—'
+                  )}
+                </p>
+                <div className="mt-1.5">
+                  <VerdictChip verdict={currentVerdict(scan.product)} />
+                </div>
+              </Link>
+            ))}
+          </div>
+        ) : (
+          !failed && (
+            <p
+              role="status"
+              className="mt-1 rounded-2xl bg-surface p-4 text-sm text-ink-muted shadow-[0_8px_32px_rgba(23,29,20,0.08)]"
+            >
+              {loading || loadingScans
+                ? 'Loading your scans…'
+                : "No scans yet. Scan your first product and it'll show up here."}
             </p>
           )
-        ) : (
-          <>
-            <div className="-mx-4 mt-1 flex gap-3 overflow-x-auto px-4 pb-2">
-              {mockScans.map(({ scan, product }) => {
-                if (!product) return null
-                return (
-                  <Link
-                    key={scan.barcode}
-                    to="/product/$barcode"
-                    params={{ barcode: scan.barcode }}
-                    className="w-40 shrink-0 rounded-2xl bg-surface p-4 shadow-[0_8px_32px_rgba(23,29,20,0.08)] transition-transform active:scale-[0.98]"
-                  >
-                    <p className="truncate text-sm font-semibold text-ink">{product.name}</p>
-                    <p className="truncate text-xs text-ink-muted">{product.brand}</p>
-                    <p className="mt-2 text-lg font-bold tabular-nums text-ink">
-                      {product.score}
-                      <span className="text-xs font-semibold text-ink-muted"> · {gradeBand(product.score)}</span>
-                    </p>
-                    <div className="mt-1.5">
-                      <VerdictChip verdict={currentVerdict(product)} />
-                    </div>
-                  </Link>
-                )
-              })}
-            </div>
-            <p className="text-xs text-ink-muted">
-              Sample data — sign in and scan to see your real history here.
-            </p>
-          </>
         )}
       </section>
 
@@ -204,7 +192,7 @@ export function HomeScreen() {
               <span>
                 <span className="block text-sm font-semibold text-ink">Sign in</span>
                 <span className="block text-xs text-ink-muted">
-                  Sync your profile and history across devices.
+                  Keep your scans, and your profile if you choose, in your account.
                 </span>
               </span>
             </span>
@@ -224,8 +212,6 @@ export function HomeScreen() {
           </button>
         </section>
       )}
-
-      <ConsentBanner />
     </div>
   )
 }

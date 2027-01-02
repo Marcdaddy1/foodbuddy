@@ -36,7 +36,7 @@ function CrashFallback() {
 }
 
 /** Routes that own the full viewport — no tab bar (MASTER.md). */
-const FULLSCREEN_ROUTES = ['/sign-in', '/scan']
+const FULLSCREEN_ROUTES = ['/sign-in', '/reset-password', '/scan']
 
 function RootLayout() {
   const pathname = useRouterState({ select: (s) => s.location.pathname })

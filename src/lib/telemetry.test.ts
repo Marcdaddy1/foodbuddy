@@ -37,7 +37,7 @@ describe('telemetry consent gate', () => {
   it('does NOT init PostHog while consent is unset, even with a key present', async () => {
     vi.stubEnv('VITE_POSTHOG_KEY', 'phc_test')
     const { posthog, telemetry } = await loadModules()
-    expect(telemetry.initAnalytics()).toBe(false)
+    expect(await telemetry.initAnalytics()).toBe(false)
     expect(posthog.init).not.toHaveBeenCalled()
   })
 
@@ -45,7 +45,7 @@ describe('telemetry consent gate', () => {
     vi.stubEnv('VITE_POSTHOG_KEY', 'phc_test')
     const { posthog, useConsentStore, telemetry } = await loadModules()
     useConsentStore.getState().deny()
-    expect(telemetry.initAnalytics()).toBe(false)
+    expect(await telemetry.initAnalytics()).toBe(false)
     expect(posthog.init).not.toHaveBeenCalled()
   })
 
@@ -53,17 +53,41 @@ describe('telemetry consent gate', () => {
     vi.stubEnv('VITE_POSTHOG_KEY', 'phc_test')
     const { posthog, useConsentStore, telemetry } = await loadModules()
     useConsentStore.getState().grant()
-    expect(telemetry.initAnalytics()).toBe(true)
+    expect(await telemetry.initAnalytics()).toBe(true)
     expect(posthog.init).toHaveBeenCalledTimes(1)
     // Idempotent on repeat calls
-    expect(telemetry.initAnalytics()).toBe(true)
+    expect(await telemetry.initAnalytics()).toBe(true)
     expect(posthog.init).toHaveBeenCalledTimes(1)
+  })
+
+  it('sends nothing by itself, such as page titles that name a product', async () => {
+    vi.stubEnv('VITE_POSTHOG_KEY', 'phc_test')
+    const { posthog, useConsentStore, telemetry } = await loadModules()
+    useConsentStore.getState().grant()
+    await telemetry.initAnalytics()
+    expect(vi.mocked(posthog.init).mock.calls[0][1]).toMatchObject({
+      autocapture: false,
+      capture_pageview: false,
+      capture_pageleave: false,
+      disable_session_recording: true,
+    })
+  })
+
+  it('does not start if they say no while it is still loading', async () => {
+    vi.stubEnv('VITE_POSTHOG_KEY', 'phc_test')
+    const { posthog, useConsentStore, telemetry } = await loadModules()
+    useConsentStore.getState().grant()
+    const starting = telemetry.initAnalytics()
+    useConsentStore.getState().deny()
+    telemetry.disableAnalytics()
+    expect(await starting).toBe(false)
+    expect(posthog.init).not.toHaveBeenCalled()
   })
 
   it('does not init when consent is granted but no PostHog key is configured', async () => {
     const { posthog, useConsentStore, telemetry } = await loadModules()
     useConsentStore.getState().grant()
-    expect(telemetry.initAnalytics()).toBe(false)
+    expect(await telemetry.initAnalytics()).toBe(false)
     expect(posthog.init).not.toHaveBeenCalled()
   })
 
@@ -78,7 +102,7 @@ describe('telemetry consent gate', () => {
     vi.stubEnv('VITE_POSTHOG_KEY', 'phc_test')
     const { posthog, useConsentStore, telemetry } = await loadModules()
     useConsentStore.getState().grant()
-    telemetry.initAnalytics()
+    await telemetry.initAnalytics()
     telemetry.capture('scan_completed', { source: 'barcode' })
     expect(posthog.capture).toHaveBeenCalledWith('scan_completed', {
       source: 'barcode',

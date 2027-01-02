@@ -91,8 +91,8 @@ rather than guessing in your favour. It errs toward telling you to look twice.
 
 KEEP WHAT WORKS
 
-Scan history with your verdicts, favourites, personal notes, and shopping
-lists you can build straight from a scan.
+Every scan stays in your history, checked against your allergies as they are
+now. Keep shopping lists on your phone, with no account needed.
 
 WORKS IN THE AISLE
 

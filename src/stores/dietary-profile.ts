@@ -34,7 +34,7 @@ export const ALLERGEN_OPTIONS: AllergenOption[] = [
   { tag: 'en:peanuts', label: 'Peanuts' },
   { tag: 'en:nuts', label: 'Tree nuts' },
   { tag: 'en:soybeans', label: 'Soy' },
-  { tag: 'en:gluten', label: 'Gluten (wheat)' },
+  { tag: 'en:gluten', label: 'Wheat or gluten' },
   { tag: 'en:fish', label: 'Fish' },
   { tag: 'en:crustaceans', label: 'Crustaceans' },
   { tag: 'en:molluscs', label: 'Molluscs' },
@@ -57,10 +57,10 @@ export interface IntoleranceOption {
 }
 
 export const INTOLERANCE_OPTIONS: IntoleranceOption[] = [
-  { id: 'lactose', label: 'Lactose', tags: ['en:milk'] },
+  { id: 'lactose', label: 'Lactose intolerance', tags: ['en:milk'] },
   { id: 'gluten-sensitivity', label: 'Gluten sensitivity', tags: ['en:gluten'] },
-  { id: 'soy', label: 'Soy', tags: ['en:soybeans'] },
-  { id: 'sulphites', label: 'Sulphites', tags: ['en:sulphur-dioxide-and-sulphites'] },
+  { id: 'soy', label: 'Soy intolerance', tags: ['en:soybeans'] },
+  { id: 'sulphites', label: 'Sulphite sensitivity', tags: ['en:sulphur-dioxide-and-sulphites'] },
 ]
 
 export interface DietPatternOption {
@@ -286,7 +286,7 @@ export function deriveVerdict(product: VerdictProduct, profile: VerdictInput): V
     if (!option) continue
     // Already reported above as an allergy.
     const tags = option.tags.filter((tag) => !allergyTags.has(canonicalAllergen(tag)))
-    const mine = `your ${option.label.toLowerCase()} intolerance`
+    const mine = `your ${option.label.toLowerCase()}`
     const hitTag = tags.find(containsAllergen)
     const traceTag = tags.find(tracesAllergen)
     if (hitTag) {

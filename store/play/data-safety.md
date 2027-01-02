@@ -26,15 +26,17 @@ explanations) and Phase 4 (shared lists, push notifications).
 |---|---|---|---|---|
 | **Email address** | Yes | No | Required for an account (app is usable signed-out) | Account management, authentication |
 | **Health info** (allergies, intolerances, dietary restrictions) | Yes | No | Optional — profile is skippable | App functionality (personal verdicts) |
-| **App interactions** (scan history, list activity) | Yes | No | Only when signed in | App functionality, cross-device sync |
+| **App interactions** (scan history) | Yes | No | Only when signed in | App functionality, cross-device sync |
 | **Crash logs** | Yes | No | Optional (consent-gated) | Crash prevention, diagnostics |
 | **Diagnostics / performance** | Yes | No | Optional (consent-gated) | Crash prevention, diagnostics |
-| **Other user-generated content** (list items, product notes) | Yes | No | Only when signed in | App functionality |
 
 **Not collected:** name, address, phone, precise or approximate location,
 photos, videos, audio, contacts, calendar, financial info, payment info,
 purchase history, browsing history, installed apps, device IDs for advertising,
 SMS, files.
+
+**Kept on the phone only, so not collected:** shopping lists, and scans made
+while signed out. Android backup is switched off for the app.
 
 **Camera:** used on-device for barcode detection only. Frames are never stored,
 never uploaded, and never leave the device — declare as **not collected**.
@@ -67,7 +69,9 @@ never uploaded, and never leave the device — declare as **not collected**.
 ### Crash logs / Diagnostics
 - Collected: **Yes** · Shared: **No** · Purposes: **Crash prevention, Diagnostics**
 - Encrypted in transit: **Yes** · Deletable by user: **Yes**
-- Note: gated behind the in-app consent banner; nothing is sent before opt-in.
+- Note: **check before submitting.** The code asks for consent before analytics
+  only. Crash reporting starts as soon as a Sentry key is set, so it must either
+  be gated too or declared as always on here and in the privacy policy.
 
 ### Other user-generated content
 - Collected: **Yes** · Shared: **No** · Purposes: **App functionality**
@@ -103,7 +107,7 @@ Delete account URL: https://marcdaddy1.github.io/foodbuddy/delete-account/
 > nice-to-have — see the launch checklist. Supabase has no client-side user
 > deletion API, so the in-app path needs an Edge Function using the service-role
 > key to call `auth.admin.deleteUser`, with the database cascade removing
-> `profiles` → `dietary_profiles`, scan history, lists, and favourites.
+> `profiles` → `dietary_profiles`, and scan history.
 
 ---
 
@@ -111,7 +115,7 @@ Delete account URL: https://marcdaddy1.github.io/foodbuddy/delete-account/
 
 | Processor | Data | Region | Role |
 |---|---|---|---|
-| Supabase | Account, dietary profile, history, lists | EU (`eu-central-1`) | Primary datastore |
+| Supabase | Account, dietary profile, scan history | EU (`eu-central-1`) | Primary datastore |
 | Sentry | Crash reports, diagnostics | Per account config | Crash reporting |
 | PostHog | Product analytics (consent-gated) | EU cloud | Analytics |
 | Open Food Facts | Barcode lookups only — no user identifiers | EU | Product data source |

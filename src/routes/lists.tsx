@@ -1,221 +1,277 @@
 import { useState } from 'react'
-import { createFileRoute } from '@tanstack/react-router'
-import { ArrowLeft, Check, ListChecks, Plus, ChevronRight } from 'lucide-react'
+import { createFileRoute, Link, useNavigate } from '@tanstack/react-router'
+import { Check, ChevronRight, ListChecks, Pencil, Plus, Trash2, X } from 'lucide-react'
+import { BackButton } from '../components/BackButton'
+import { Dialog } from '../components/Dialog'
+import {
+  cardClass,
+  dangerButton,
+  fieldClass,
+  iconButton,
+  primaryButton,
+  secondaryButton,
+} from '../components/styles'
+import { useScreen } from '../hooks/useScreen'
+import { MAX_NAME_LENGTH, useListsStore, type ShoppingList } from '../stores/lists'
 
 export const Route = createFileRoute('/lists')({
+  // The open list is part of the address, so Back closes it.
+  validateSearch: (search: Record<string, unknown>): { list?: string } =>
+    typeof search.list === 'string' ? { list: search.list } : {},
   component: ListsScreen,
 })
 
-/**
- * MOCK shopping lists — held in component state for the UI phase. Phase 1
- * persists lists to Supabase and links items to catalog products.
- */
-interface ListItem {
-  id: string
-  name: string
-  checked: boolean
-}
-
-interface ShoppingList {
-  id: string
-  name: string
-  items: ListItem[]
-}
-
-const SEED_LISTS: ShoppingList[] = [
-  {
-    id: 'weekly',
-    name: 'Weekly shop',
-    items: [
-      { id: 'w1', name: 'Spaghetti', checked: true },
-      { id: 'w2', name: 'Tomato ketchup', checked: false },
-      { id: 'w3', name: 'Oat milk', checked: false },
-      { id: 'w4', name: 'Bananas', checked: false },
-    ],
-  },
-  {
-    id: 'party',
-    name: 'Birthday party',
-    items: [
-      { id: 'p1', name: 'Cola', checked: false },
-      { id: 'p2', name: 'Biscuits', checked: false },
-    ],
-  },
-]
+const PAGE =
+  'mx-auto flex w-full max-w-md flex-col gap-4 px-4 pb-[calc(96px+env(safe-area-inset-bottom))]'
 
 function ListsScreen() {
-  const [lists, setLists] = useState<ShoppingList[]>(SEED_LISTS)
-  const [openId, setOpenId] = useState<string | null>(null)
-  const [newItem, setNewItem] = useState('')
+  const { list: openId } = Route.useSearch()
+  const open = useListsStore((s) => s.lists.find((list) => list.id === openId))
+  return open ? <OpenList key={open.id} list={open} /> : <AllLists />
+}
 
-  const openList = lists.find((l) => l.id === openId)
+function toGet(list: ShoppingList): string {
+  const left = list.items.filter((item) => !item.checked).length
+  if (list.items.length === 0) return 'Nothing on it yet'
+  return left === 0 ? 'All done' : `${left} to get`
+}
 
-  function toggleItem(listId: string, itemId: string) {
-    setLists((prev) =>
-      prev.map((list) =>
-        list.id === listId
-          ? {
-              ...list,
-              items: list.items.map((item) =>
-                item.id === itemId ? { ...item, checked: !item.checked } : item,
-              ),
-            }
-          : list,
-      ),
-    )
-  }
+/** One text box and a plus button. */
+function AddForm({
+  label,
+  buttonLabel,
+  onAdd,
+}: {
+  label: string
+  buttonLabel: string
+  onAdd: (name: string) => void
+}) {
+  const [name, setName] = useState('')
+  return (
+    <form
+      onSubmit={(event) => {
+        event.preventDefault()
+        if (!name.trim()) return
+        onAdd(name)
+        setName('')
+      }}
+    >
+      <label className="text-sm font-medium text-ink" htmlFor="add-name">
+        {label}
+      </label>
+      <div className="mt-1.5 flex gap-2">
+        <input
+          id="add-name"
+          type="text"
+          autoComplete="off"
+          maxLength={MAX_NAME_LENGTH}
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          className={fieldClass}
+        />
+        <button
+          type="submit"
+          aria-label={buttonLabel}
+          className="flex min-h-12 min-w-12 shrink-0 items-center justify-center rounded-xl bg-brand-700 text-on-brand transition-transform active:scale-[0.98]"
+        >
+          <Plus aria-hidden="true" size={24} strokeWidth={2} />
+        </button>
+      </div>
+    </form>
+  )
+}
 
-  function addItem(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    const name = newItem.trim()
-    if (!name || !openList) return
-    setLists((prev) =>
-      prev.map((list) =>
-        list.id === openList.id
-          ? {
-              ...list,
-              items: [
-                ...list.items,
-                { id: `${list.id}-${Date.now()}`, name, checked: false },
-              ],
-            }
-          : list,
-      ),
-    )
-    setNewItem('')
-  }
+function AllLists() {
+  useScreen('Lists')
+  const navigate = useNavigate()
+  const lists = useListsStore((s) => s.lists)
+  const addList = useListsStore((s) => s.addList)
 
-  if (openList) {
-    const remaining = openList.items.filter((i) => !i.checked).length
-    return (
-      <div className="mx-auto flex w-full max-w-md flex-col gap-4 px-4 pb-[calc(96px+env(safe-area-inset-bottom))] pt-[calc(12px+env(safe-area-inset-top))]">
-        <header className="flex items-center gap-2">
-          <button
-            type="button"
-            aria-label="Back to all lists"
-            className="flex min-h-11 min-w-11 items-center justify-center rounded-xl text-ink transition-colors hover:bg-surface active:scale-[0.98]"
-            onClick={() => setOpenId(null)}
-          >
-            <ArrowLeft aria-hidden="true" size={24} strokeWidth={2} />
-          </button>
-          <div>
-            <h1 className="text-xl font-bold text-ink">{openList.name}</h1>
-            <p className="text-sm text-ink-muted">
-              {remaining === 0 ? 'All done' : `${remaining} to get`}
-            </p>
-          </div>
-        </header>
+  return (
+    <div className={`${PAGE} pt-[calc(16px+env(safe-area-inset-top))]`}>
+      <header>
+        <h1 className="text-2xl font-bold text-ink">Lists</h1>
+        <p className="mt-0.5 text-sm text-ink-muted">Shopping lists, kept on this phone.</p>
+      </header>
 
-        <form onSubmit={addItem} className="flex gap-2">
-          <label className="sr-only" htmlFor="new-item">
-            Add an item
-          </label>
-          <input
-            id="new-item"
-            type="text"
-            placeholder="Add an item…"
-            value={newItem}
-            onChange={(e) => setNewItem(e.target.value)}
-            className="min-h-12 w-full rounded-xl border border-ink/15 bg-surface px-4 text-base text-ink placeholder:text-ink-muted focus:border-brand-400 focus:outline-none"
-          />
-          <button
-            type="submit"
-            aria-label="Add item"
-            className="flex min-h-12 min-w-12 items-center justify-center rounded-xl bg-brand-700 text-on-brand transition-transform active:scale-[0.98]"
-          >
-            <Plus aria-hidden="true" size={24} strokeWidth={2} />
-          </button>
-        </form>
+      <AddForm
+        label="New list"
+        buttonLabel="Create list"
+        onAdd={(name) => {
+          const id = addList(name)
+          if (id) void navigate({ to: '/lists', search: { list: id } })
+        }}
+      />
 
-        <ul className="flex flex-col rounded-2xl bg-surface p-2 shadow-[0_8px_32px_rgba(23,29,20,0.08)]">
-          {openList.items.map((item) => (
-            <li key={item.id}>
+      {lists.length === 0 ? (
+        <section className={`flex flex-col items-center gap-3 p-8 text-center ${cardClass}`}>
+          <ListChecks aria-hidden="true" size={40} strokeWidth={2} className="text-ink-muted" />
+          <h2 className="text-base font-bold text-ink">No lists yet</h2>
+          <p className="text-sm text-ink-muted">Name one above, like &ldquo;Weekly shop&rdquo;.</p>
+        </section>
+      ) : (
+        <ul className="flex flex-col gap-2">
+          {lists.map((list) => (
+            <li key={list.id}>
+              <Link
+                to="/lists"
+                search={{ list: list.id }}
+                className={`flex min-h-11 items-center justify-between gap-3 p-4 transition-transform active:scale-[0.98] ${cardClass}`}
+              >
+                <span className="min-w-0">
+                  <span className="block font-semibold break-words text-ink">{list.name}</span>
+                  <span className="block text-sm text-ink-muted">{toGet(list)}</span>
+                </span>
+                <ChevronRight aria-hidden="true" size={20} strokeWidth={2} className="shrink-0 text-ink-muted" />
+              </Link>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  )
+}
+
+function OpenList({ list }: { list: ShoppingList }) {
+  useScreen(list.name)
+  const navigate = useNavigate()
+  const { addItem, toggleItem, removeItem, renameList, removeList } = useListsStore.getState()
+  const [popUp, setPopUp] = useState<'rename' | 'delete' | null>(null)
+  const [newName, setNewName] = useState(list.name)
+  const close = () => setPopUp(null)
+
+  return (
+    <div className={`${PAGE} pt-[calc(12px+env(safe-area-inset-top))]`}>
+      <header className="flex items-start gap-1">
+        <BackButton />
+        <div className="min-w-0 flex-1 py-1.5">
+          <h1 className="text-xl font-bold break-words text-ink">{list.name}</h1>
+          <p className="text-sm text-ink-muted">{toGet(list)}</p>
+        </div>
+        <button
+          type="button"
+          aria-label="Rename list"
+          onClick={() => {
+            setNewName(list.name)
+            setPopUp('rename')
+          }}
+          className={`${iconButton} text-ink-muted hover:text-ink`}
+        >
+          <Pencil aria-hidden="true" size={20} strokeWidth={2} />
+        </button>
+        <button
+          type="button"
+          aria-label="Delete list"
+          onClick={() => setPopUp('delete')}
+          className={`${iconButton} text-ink-muted hover:text-danger-500`}
+        >
+          <Trash2 aria-hidden="true" size={20} strokeWidth={2} />
+        </button>
+      </header>
+
+      <AddForm label="Add an item" buttonLabel="Add item" onAdd={(name) => addItem(list.id, name)} />
+
+      {list.items.length > 0 && (
+        <ul className={`flex flex-col p-2 ${cardClass}`}>
+          {list.items.map((item) => (
+            <li key={item.id} className="flex items-center gap-1">
               {/* ListItemRow (component canon): 44px target, 24px checkbox */}
               <button
                 type="button"
                 role="checkbox"
                 aria-checked={item.checked}
-                onClick={() => toggleItem(openList.id, item.id)}
-                className="flex min-h-11 w-full items-center gap-3 rounded-xl px-2 py-1.5 text-left transition-colors hover:bg-surface-muted active:scale-[0.98]"
+                onClick={() => toggleItem(list.id, item.id)}
+                className="flex min-h-11 min-w-0 flex-1 items-center gap-3 rounded-xl px-2 py-1.5 text-left transition-colors hover:bg-surface-muted active:scale-[0.98]"
               >
                 <span
                   aria-hidden="true"
                   className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-md border-2 transition-colors ${
                     item.checked
                       ? 'border-brand-700 bg-brand-700 text-on-brand'
-                      : 'border-ink/30 bg-surface'
+                      : 'border-outline bg-surface'
                   }`}
                 >
                   {item.checked && <Check size={16} strokeWidth={3} />}
                 </span>
                 <span
-                  className={`text-[15px] ${item.checked ? 'text-ink-muted line-through' : 'text-ink'}`}
+                  className={`min-w-0 break-words ${item.checked ? 'text-ink-muted line-through' : 'text-ink'}`}
                 >
                   {item.name}
                 </span>
               </button>
+              <button
+                type="button"
+                aria-label={`Remove ${item.name}`}
+                onClick={() => removeItem(list.id, item.id)}
+                className={`${iconButton} text-ink-muted hover:text-danger-500`}
+              >
+                <X aria-hidden="true" size={20} strokeWidth={2} />
+              </button>
             </li>
           ))}
         </ul>
-
-        <p className="px-1 text-xs text-ink-muted">
-          Sample list — lists sync to your account in a later phase.
-        </p>
-      </div>
-    )
-  }
-
-  return (
-    <div className="mx-auto flex w-full max-w-md flex-col gap-4 px-4 pb-[calc(96px+env(safe-area-inset-bottom))] pt-[calc(16px+env(safe-area-inset-top))]">
-      <header>
-        <h1 className="text-2xl font-bold text-ink">Lists</h1>
-        <p className="mt-0.5 text-sm text-ink-muted">Plan your shop around your verdicts.</p>
-      </header>
-
-      {lists.length === 0 ? (
-        <section className="flex flex-col items-center gap-3 rounded-2xl bg-surface p-8 text-center shadow-[0_8px_32px_rgba(23,29,20,0.08)]">
-          <ListChecks aria-hidden="true" size={40} strokeWidth={2} className="text-ink-muted" />
-          <h2 className="text-base font-bold text-ink">No lists yet</h2>
-          <p className="text-sm text-ink-muted">Create a list to plan your next shop.</p>
-          <button
-            type="button"
-            className="mt-1 flex min-h-11 items-center gap-2 rounded-xl bg-brand-700 px-5 font-semibold text-on-brand transition-transform active:scale-[0.98]"
-            onClick={() =>
-              setLists([{ id: `list-${Date.now()}`, name: 'New list', items: [] }])
-            }
-          >
-            <Plus aria-hidden="true" size={20} strokeWidth={2} />
-            New list
-          </button>
-        </section>
-      ) : (
-        <ul className="flex flex-col gap-2">
-          {lists.map((list) => {
-            const remaining = list.items.filter((i) => !i.checked).length
-            return (
-              <li key={list.id}>
-                <button
-                  type="button"
-                  onClick={() => setOpenId(list.id)}
-                  className="flex min-h-11 w-full items-center justify-between gap-3 rounded-2xl bg-surface p-4 text-left shadow-[0_8px_32px_rgba(23,29,20,0.08)] transition-transform active:scale-[0.98]"
-                >
-                  <span>
-                    <span className="block text-sm font-semibold text-ink">{list.name}</span>
-                    <span className="block text-xs text-ink-muted">
-                      {list.items.length} items · {remaining} to get
-                    </span>
-                  </span>
-                  <ChevronRight aria-hidden="true" size={20} strokeWidth={2} className="text-ink-muted" />
-                </button>
-              </li>
-            )
-          })}
-        </ul>
       )}
 
-      <p className="px-1 text-xs text-ink-muted">
-        Sample data — lists sync to your account in a later phase.
-      </p>
+      {popUp === 'rename' && (
+        <Dialog labelledBy="rename-title" onClose={close}>
+          <form
+            onSubmit={(event) => {
+              event.preventDefault()
+              renameList(list.id, newName)
+              close()
+            }}
+          >
+            <h2 id="rename-title" className="text-lg font-bold">
+              <label htmlFor="rename">Rename this list</label>
+            </h2>
+            <input
+              id="rename"
+              data-autofocus
+              type="text"
+              required
+              autoComplete="off"
+              maxLength={MAX_NAME_LENGTH}
+              value={newName}
+              onChange={(e) => setNewName(e.target.value)}
+              className={`mt-3 ${fieldClass}`}
+            />
+            <div className="mt-4 flex flex-col gap-2">
+              <button type="submit" disabled={!newName.trim()} className={primaryButton}>
+                Save name
+              </button>
+              <button type="button" onClick={close} className={secondaryButton}>
+                Cancel
+              </button>
+            </div>
+          </form>
+        </Dialog>
+      )}
+
+      {popUp === 'delete' && (
+        <Dialog labelledBy="delete-title" onClose={close}>
+          <h2 id="delete-title" className="text-lg font-bold break-words">
+            Delete &ldquo;{list.name}&rdquo;?
+          </h2>
+          <p className="mt-1 text-sm text-ink-muted">
+            The list and everything on it goes. You can&apos;t undo this.
+          </p>
+          <div className="mt-4 flex flex-col gap-2">
+            <button
+              type="button"
+              className={dangerButton}
+              onClick={() => {
+                removeList(list.id)
+                void navigate({ to: '/lists', search: {}, replace: true })
+              }}
+            >
+              Delete list
+            </button>
+            <button type="button" data-autofocus onClick={close} className={secondaryButton}>
+              Keep list
+            </button>
+          </div>
+        </Dialog>
+      )}
     </div>
   )
 }

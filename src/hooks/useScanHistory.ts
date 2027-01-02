@@ -1,11 +1,11 @@
 /**
- * Scan history — real Supabase rows when signed in.
+ * Scan history: scans kept on this phone, plus the account's when signed in.
  *
  * PRIVACY (CLAUDE.md hard rule #3): verdicts derive from the user's sensitive
  * dietary profile. Never log rows or send them to analytics; failures are
  * ignored silently by design.
  */
-import { useCallback } from 'react'
+import { useCallback, useMemo } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { normalizedFromProductRow, type NormalizedProduct } from '../lib/off'
 import { useProfileWarning } from '../lib/profile-sync'
@@ -18,6 +18,7 @@ import {
   type Verdict,
   type VerdictProduct,
 } from '../stores/dietary-profile'
+import { usePhoneScansStore } from '../stores/phone-scans'
 
 export interface ScanHistoryEntry {
   id: string
@@ -77,14 +78,48 @@ export function useCurrentVerdict(): (product: VerdictProduct | null) => Verdict
   )
 }
 
-/** Real scan history for the signed-in user. Disabled while signed out. */
-export function useScanHistory(userId: string | undefined, limit = 50) {
+/** How many scans History goes back. */
+export const HISTORY_LIMIT = 50
+
+/** The account's scans. Disabled while signed out. */
+function useAccountScans(userId: string | undefined, limit: number) {
   return useQuery<ScanHistoryEntry[]>({
     queryKey: [...SCAN_HISTORY_QUERY_KEY, userId, limit],
     queryFn: () => fetchScanHistory(userId as string, limit),
     enabled: Boolean(userId) && supabase !== null,
     staleTime: 30_000,
   })
+}
+
+export interface ScanHistory {
+  /** Newest first. */
+  scans: ScanHistoryEntry[]
+  loading: boolean
+  /** The account's scans could not be loaded. Scans on the phone still show. */
+  failed: boolean
+  retry: () => void
+}
+
+/** Every scan we can show: the ones on this phone, and the account's. */
+export function useScanHistory(userId: string | undefined, limit = HISTORY_LIMIT): ScanHistory {
+  const account = useAccountScans(userId, limit)
+  const onPhone = usePhoneScansStore((s) => s.scans)
+  const scans = useMemo(
+    () =>
+      [
+        ...onPhone.map((scan) => ({ ...scan, scannedAt: new Date(scan.scannedAt) })),
+        ...(account.data ?? []),
+      ]
+        .sort((a, b) => b.scannedAt.getTime() - a.scannedAt.getTime())
+        .slice(0, limit),
+    [onPhone, account.data, limit],
+  )
+  return {
+    scans,
+    loading: account.isLoading,
+    failed: account.isError,
+    retry: () => void account.refetch(),
+  }
 }
 
 export interface RecordScanInput {

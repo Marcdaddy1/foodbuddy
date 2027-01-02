@@ -19,10 +19,13 @@ Source of truth for all UI. Page-specific overrides live in `design-system/pages
 | `--color-verdict-safe` | `#2F7D32` | `#66BB6A` | Safe verdict (icon+label+bg tint) |
 | `--color-verdict-caution` | `#B45309` | `#F59E0B` | Caution verdict |
 | `--color-verdict-avoid` | `#C62828` | `#EF5350` | Avoid verdict |
+| `--color-outline` | `#788074` | `#6F7B6B` | Edges of fields, outlined buttons, unticked pills (≥3:1 on both surfaces) |
 | text primary | `#171D14` | `#ECF2E8` | 15:1+ |
 | text muted | `#4A5546` | `#9DAA98` | ≥4.6:1 |
 
 Verdict banners use a tinted background (e.g. `safe/10`), a 1px border of the verdict color, dark verdict text, **and always an icon + text label** — color is never the only signal (color-blind requirement).
+
+The scanner is always dark. It wraps its content in `.always-dark`, which switches the same tokens, so never use fixed greys there.
 
 ## Typography
 
@@ -47,15 +50,18 @@ Verdict banners use a tinted background (e.g. `safe/10`), a 1px border of the ve
 ## Motion
 
 - 150–250ms, `transition-colors`/`transform`/`opacity` only. No layout-shifting hover scale.
-- Respect `prefers-reduced-motion: reduce` (media query wrapper on any keyframe animation).
+- With `prefers-reduced-motion: reduce`, nothing moves or scales. Colour and opacity changes stay, so presses still give feedback.
 - Press feedback on cards/buttons: `active:scale-[0.98]` (transform, not size) + color shift.
 
 ## Component canon
 
 - **VerdictBanner**: icon (ShieldCheck / AlertTriangle / OctagonX) + label ("Safe for you" / "Caution" / "Avoid") + every reason, worst first ("Contains milk — your allergy"). Tinted bg, colored border, dark text. Safe and Caution always end with a "check the label" line.
 - **VerdictBanner, not checked**: ShieldQuestionMark + "Not checked", plain surface, ink border. Used whenever no allergies are set. Never green, and never one of the three verdict colors: it is not an answer.
-- **ScoreRing**: 0–100 with grade band letter (A 80+, B 60–79, C 40–59, D 20–39, E <20), ring color = band, number + letter inside, `tabular-nums`.
-- **IngredientRow**: name + risk chip (icon+label, tinted) — tappable → detail sheet.
+- **ScoreRing**: 0–100 with grade band letter (A 80+, B 60–79, C 40–59, D 20–39, E <20), ring color = band (B uses brand-700; brand-400 is too faint on white), number + letter inside, `tabular-nums`.
+- **IngredientRow**: name + "Contains milk" when it holds an allergen + risk chip (icon+label, tinted). Not tappable: it has nothing more to show.
+- **Dialog** (`components/Dialog.tsx`): every pop-up. Focus goes in, stays in and returns; Escape, the backdrop and the phone's Back button close it. Put `data-autofocus` on the safe choice.
+- **Fields and buttons**: shared classes in `components/styles.ts`. Don't restyle edges or focus per screen.
+- **Large text**: rows that hold a name and something else use `flex-wrap` with the name at `min-w-[45%] flex-[1_1_0%]`, so the rest drops below instead of squeezing it. Names wrap; they don't truncate.
 - **Card**: surface, rounded-2xl, soft shadow, `p-4`.
 - **ListItemRow**: 44px min, checkbox 24px inside 44px target, checked = muted + strikethrough.
 
@@ -65,4 +71,4 @@ Verdict banners use a tinted background (e.g. `safe/10`), a 1px border of the ve
 
 ## Accessibility gates (WCAG 2.2 AA)
 
-Focus-visible rings (`ring-2 ring-brand-700 ring-offset-2`) on all interactive elements; aria-labels on icon-only buttons; verdicts announced via text; keyboard/tab order = visual order; `prefers-reduced-motion` respected; contrast per the table above.
+One global focus ring in `index.css` on all interactive elements (never `outline-none`); each screen calls `useScreen(title)` once, which sets the page title and moves focus to its `h1`; aria-labels on icon-only buttons; verdicts announced via text; keyboard/tab order = visual order; `prefers-reduced-motion` respected; contrast per the table above.

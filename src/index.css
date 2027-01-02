@@ -28,6 +28,9 @@
   --color-ink: #171d14; /* text primary, 15:1+ */
   --color-ink-muted: #4a5546; /* text muted, >=4.6:1 */
 
+  /* Edges of anything you can tap or type in. 3:1 or better on both surfaces. */
+  --color-outline: #788074;
+
   /* States */
   --color-danger-500: #b91c1c;
 
@@ -61,7 +64,27 @@
     --color-verdict-safe: #66bb6a;
     --color-verdict-caution: #f59e0b;
     --color-verdict-avoid: #ef5350;
+    --color-outline: #6f7b6b;
   }
+}
+
+/* The scanner is dark in both themes. Same values as the dark block above. */
+.always-dark {
+  color-scheme: dark;
+  --color-brand-700: #a5d66e;
+  --color-brand-400: #8bc34a;
+  --color-accent-500: #ff8a5c;
+  --color-on-brand: #1c2a0e;
+  --color-on-danger: #2b1010;
+  --color-surface: #151915;
+  --color-surface-muted: #0d110d;
+  --color-ink: #ecf2e8;
+  --color-ink-muted: #9daa98;
+  --color-danger-500: #f87171;
+  --color-verdict-safe: #66bb6a;
+  --color-verdict-caution: #f59e0b;
+  --color-verdict-avoid: #ef5350;
+  --color-outline: #6f7b6b;
 }
 
 :root {
@@ -93,14 +116,23 @@ h4 {
   outline-offset: 2px;
 }
 
-/* A11y gate: respect prefers-reduced-motion on all animation/transitions */
+/* Headings get focus when a screen opens, so screen readers start there. They
+   are not controls, so they show no ring. */
+h1[tabindex='-1']:focus {
+  outline: none;
+}
+
+/* A11y gate: with reduced motion nothing moves or loops, but colour changes
+   and fades stay, because they confirm a tap. */
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
   *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
+    animation: none !important;
     scroll-behavior: auto !important;
+    transition-property: color, background-color, border-color, opacity !important;
+  }
+  *:active {
+    scale: none !important;
   }
 }

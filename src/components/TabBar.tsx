@@ -41,7 +41,8 @@ export function TabBar() {
       aria-label="Main"
       className="fixed inset-x-0 bottom-0 z-40 border-t border-ink/10 bg-surface pb-[env(safe-area-inset-bottom)]"
     >
-      <div className="mx-auto grid h-16 w-full max-w-md grid-cols-5 items-center gap-1 px-2">
+      {/* Equal columns, until large text needs a wider one. */}
+      <div className="mx-auto grid h-16 w-full max-w-md grid-cols-[repeat(5,minmax(min-content,1fr))] items-center gap-0.5 px-2">
         <Tab to="/" label="Home" Icon={House} />
         <Tab to="/history" label="History" Icon={History} />
         <div className="relative flex justify-center">

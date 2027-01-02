@@ -16,7 +16,7 @@
  *   grants consent (consent store === 'granted'). EU cloud by default.
  */
 import * as Sentry from '@sentry/react'
-import posthog from 'posthog-js'
+import type { PostHog } from 'posthog-js'
 import { env } from './env'
 import { useConsentStore } from '../stores/consent'
 
@@ -25,7 +25,7 @@ import { useConsentStore } from '../stores/consent'
  * (`en:peanuts`), the words themselves, and our storage keys.
  */
 const SENSITIVE_PATTERN =
-  /allerg|dietary|diet_profile|intoleran|foodbuddy-dietary|avoid.list|\ben:(milk|eggs|peanuts|nuts|soybeans|gluten|fish|crustaceans|molluscs|celery|mustard|sesame|sulphur|lupin)/i
+  /allerg|dietary|diet_profile|intoleran|foodbuddy-(dietary|scans|lists)|avoid.list|\ben:(milk|eggs|peanuts|nuts|soybeans|gluten|fish|crustaceans|molluscs|celery|mustard|sesame|sulphur|lupin)/i
 
 /** True when a value contains anything resembling dietary data. */
 export function containsSensitiveData(value: unknown): boolean {
@@ -94,22 +94,32 @@ export function initSentry(): boolean {
   return true
 }
 
-let analyticsInitialized = false
+/** Set only while analytics is on. */
+let analytics: PostHog | null = null
 
 /**
  * Initialize PostHog analytics. Hard-gated:
  * 1. consent store must be 'granted' (explicit user opt-in)
  * 2. VITE_POSTHOG_KEY must be set
- * Safe to call repeatedly (idempotent). Returns true when analytics is live.
+ * The library itself is only downloaded once both are true.
+ * Safe to call repeatedly (idempotent). Resolves true when analytics is live.
  */
-export function initAnalytics(): boolean {
-  if (analyticsInitialized) return true
-  if (useConsentStore.getState().analyticsConsent !== 'granted') return false
-  if (!env.VITE_POSTHOG_KEY) return false
+export async function initAnalytics(): Promise<boolean> {
+  const allowed = () => useConsentStore.getState().analyticsConsent === 'granted'
+  if (analytics) return true
+  if (!allowed() || !env.VITE_POSTHOG_KEY) return false
+  const loaded = await import('posthog-js').catch(() => null)
+  // They may have changed their mind, or asked twice, while it loaded.
+  if (!loaded || !allowed()) return false
+  if (analytics) return true
+  const posthog = loaded.default
   posthog.init(env.VITE_POSTHOG_KEY, {
     api_host: env.VITE_POSTHOG_HOST ?? 'https://eu.i.posthog.com',
     person_profiles: 'identified_only',
     autocapture: false, // explicit events only — avoids accidental PII capture
+    // These send the page title and address, which name the product on screen.
+    capture_pageview: false,
+    capture_pageleave: false,
     // Session replay defaults to being controlled by REMOTE project config, so
     // without this an admin toggling "Record user sessions" in the PostHog
     // dashboard would start recording the allergy grid with no code change and
@@ -119,17 +129,16 @@ export function initAnalytics(): boolean {
     mask_all_element_attributes: true,
   })
   posthog.opt_in_capturing()
-  analyticsInitialized = true
+  analytics = posthog
   return true
 }
 
 /** Called when the user denies/revokes consent. */
 export function disableAnalytics(): void {
-  if (!analyticsInitialized) return
-  posthog.opt_out_capturing()
+  analytics?.opt_out_capturing()
   // Cleared so a later re-grant runs the full init path again. Without this,
   // grant -> deny -> grant left PostHog opted out while the UI said "Allowed".
-  analyticsInitialized = false
+  analytics = null
 }
 
 /**
@@ -137,11 +146,10 @@ export function disableAnalytics(): void {
  * NEVER pass dietary/allergy data in `properties` — see privacy rule above.
  */
 export function capture(event: string, properties?: Record<string, string | number | boolean>): void {
-  if (!analyticsInitialized) return
-  posthog.capture(event, properties)
+  analytics?.capture(event, properties)
 }
 
 /** Test-only: reset module state between vitest cases. */
 export function _resetAnalyticsForTests(): void {
-  analyticsInitialized = false
+  analytics = null
 }

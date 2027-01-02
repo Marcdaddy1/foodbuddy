@@ -11,7 +11,7 @@
  */
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { MOCK_PRODUCTS } from '../lib/mock-catalog'
+import { MOCK_PRODUCTS } from '../test/mock-catalog'
 import { OFF_NUTELLA, OFF_SPARSE, OFF_WEIRD } from '../lib/off/__fixtures__/off-fixtures'
 import {
   normalizedFromProductRow,

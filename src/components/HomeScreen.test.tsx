@@ -11,8 +11,8 @@ import {
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { HomeScreen } from './HomeScreen'
 import { useProfileSyncStore } from '../lib/profile-sync'
-import { useConsentStore } from '../stores/consent'
 import { useDietaryProfileStore } from '../stores/dietary-profile'
+import { usePhoneScansStore } from '../stores/phone-scans'
 
 const mocks = vi.hoisted(() => ({
   getSession: vi.fn(),
@@ -90,8 +90,8 @@ describe('HomeScreen', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     window.localStorage.clear()
-    useConsentStore.setState({ analyticsConsent: 'unset' })
     useDietaryProfileStore.getState().reset()
+    usePhoneScansStore.getState().clearScans()
     useProfileSyncStore.setState({ status: 'signed-out', userId: null, confirmedFor: null })
     mocks.getSession.mockResolvedValue({ data: { session: null } })
     mocks.onAuthStateChange.mockReturnValue({
@@ -121,13 +121,23 @@ describe('HomeScreen', () => {
     ).toBeInTheDocument()
   })
 
-  it('shows the scan CTA and labelled sample scans while signed out', async () => {
+  it('shows the scan CTA, and no made-up scans, while signed out', async () => {
     renderHome()
     const scanLink = await screen.findByRole('link', { name: /scan a product/i })
     expect(scanLink).toHaveAttribute('href', '/scan')
-    expect(screen.getByRole('region', { name: /recent scans/i })).toBeInTheDocument()
-    expect(screen.getByText('Nutella')).toBeInTheDocument()
-    expect(screen.getByText(/sample data/i)).toBeInTheDocument()
+    expect(await screen.findByText(/no scans yet/i)).toBeInTheDocument()
+    expect(screen.queryByText('Nutella')).not.toBeInTheDocument()
+  })
+
+  it('says it could not load, never "No scans yet", when the account is unreachable', async () => {
+    mocks.getSession.mockResolvedValue({
+      data: { session: { user: { id: 'user-1', email: 'buddy@example.com' } } },
+    })
+    mocks.limit.mockResolvedValue({ data: null, error: { message: 'down' } })
+    renderHome()
+    expect(await screen.findByRole('alert')).toHaveTextContent(/couldn't load/i)
+    expect(screen.queryByText(/no scans yet/i)).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument()
   })
 
   it('shows real scan history rows when signed in', async () => {
@@ -168,19 +178,10 @@ describe('HomeScreen', () => {
     expect(screen.queryByText('Nutella')).not.toBeInTheDocument()
   })
 
-  it('shows the consent banner while consent is unset and hides it after "No thanks"', async () => {
-    const user = userEvent.setup()
+  it('does not cover the screen with an analytics request', async () => {
     renderHome()
-    expect(
-      await screen.findByRole('region', { name: /analytics consent/i }),
-    ).toBeInTheDocument()
-
-    await user.click(screen.getByRole('button', { name: /no thanks/i }))
-
-    expect(
-      screen.queryByRole('region', { name: /analytics consent/i }),
-    ).not.toBeInTheDocument()
-    expect(useConsentStore.getState().analyticsConsent).toBe('denied')
+    await screen.findByRole('link', { name: /sign in/i })
+    expect(screen.queryByRole('region', { name: /analytics/i })).not.toBeInTheDocument()
   })
 
   describe('past scans are checked again', () => {

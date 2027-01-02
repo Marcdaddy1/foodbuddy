@@ -1,11 +1,6 @@
-import { ChevronRight, FlaskConical, Leaf, ShieldAlert, HelpCircle, Scale, type LucideIcon } from 'lucide-react'
-import type { RiskClass } from '../lib/off/types'
-
-/** Minimal shape the row needs — MockIngredient and NormalizedIngredient both fit. */
-export interface DisplayIngredient {
-  name: string
-  riskClass: RiskClass
-}
+import { FlaskConical, Leaf, ShieldAlert, HelpCircle, Scale, type LucideIcon } from 'lucide-react'
+import type { NormalizedIngredient, RiskClass } from '../lib/off/types'
+import { allergenLabel } from '../stores/dietary-profile'
 
 /** Risk chip meta — always icon + label, never color-only (MASTER.md). */
 const RISK_META: Record<RiskClass, { label: string; Icon: LucideIcon; text: string; bg: string }> = {
@@ -16,34 +11,24 @@ const RISK_META: Record<RiskClass, { label: string; Icon: LucideIcon; text: stri
   benign: { label: 'Benign', Icon: Leaf, text: 'text-verdict-safe', bg: 'bg-verdict-safe/10' },
 }
 
-/**
- * IngredientRow (component canon, MASTER.md): name + risk chip, tappable to
- * open the ingredient detail sheet. 44px minimum target.
- */
-export function IngredientRow<T extends DisplayIngredient>({
-  ingredient,
-  onSelect,
-}: {
-  ingredient: T
-  onSelect: (ingredient: T) => void
-}) {
+/** IngredientRow (component canon, MASTER.md): name, any allergens, risk chip. */
+export function IngredientRow({ ingredient }: { ingredient: NormalizedIngredient }) {
   const meta = RISK_META[ingredient.riskClass]
+  const allergens = ingredient.allergenTags.map((tag) => allergenLabel(tag).toLowerCase())
   return (
-    <button
-      type="button"
-      onClick={() => onSelect(ingredient)}
-      className="flex min-h-11 w-full items-center justify-between gap-3 rounded-xl px-2 py-2 text-left transition-colors hover:bg-surface-muted active:scale-[0.98]"
-    >
-      <span className="text-[15px] text-ink">{ingredient.name}</span>
-      <span className="flex shrink-0 items-center gap-2">
-        <span
-          className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-semibold ${meta.bg} ${meta.text}`}
-        >
-          <meta.Icon aria-hidden="true" size={14} strokeWidth={2} />
-          {meta.label}
-        </span>
-        <ChevronRight aria-hidden="true" size={16} strokeWidth={2} className="text-ink-muted" />
+    <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-2">
+      <span className="min-w-[45%] flex-[1_1_0%] text-[15px] break-words text-ink">
+        {ingredient.name}
+        {allergens.length > 0 && (
+          <span className="block text-sm text-ink-muted">Contains {allergens.join(', ')}</span>
+        )}
       </span>
-    </button>
+      <span
+        className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-semibold ${meta.bg} ${meta.text}`}
+      >
+        <meta.Icon aria-hidden="true" size={14} strokeWidth={2} />
+        {meta.label}
+      </span>
+    </div>
   )
 }

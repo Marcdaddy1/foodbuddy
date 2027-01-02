@@ -1,26 +1,23 @@
 import { useMemo, useState } from 'react'
 import { createFileRoute, Link } from '@tanstack/react-router'
 import { Search, ScanLine } from 'lucide-react'
-import { findProduct, gradeBand, MOCK_SCANS } from '../lib/mock-catalog'
-import type { Verdict } from '../stores/dietary-profile'
-import { useAuth } from '../hooks/useAuth'
-import { useCurrentVerdict, useScanHistory } from '../hooks/useScanHistory'
+import { Dialog } from '../components/Dialog'
+import { cardClass, dangerButton, fieldClass, secondaryButton } from '../components/styles'
 import { VerdictChip } from '../components/VerdictBanner'
+import { useAuth } from '../hooks/useAuth'
+import {
+  HISTORY_LIMIT,
+  useCurrentVerdict,
+  useScanHistory,
+  type ScanHistoryEntry,
+} from '../hooks/useScanHistory'
+import { useScreen } from '../hooks/useScreen'
+import { gradeForScore } from '../lib/scoring'
+import { usePhoneScansStore } from '../stores/phone-scans'
 
 export const Route = createFileRoute('/history')({
   component: HistoryScreen,
 })
-
-/** Unified row shape for real (Supabase) and sample (mock) history entries. */
-interface HistoryEntry {
-  key: string
-  barcode: string
-  name: string
-  brand: string
-  scannedAt: Date
-  score: number | null
-  verdict: Verdict
-}
 
 function dayLabel(date: Date): string {
   const today = new Date()
@@ -32,99 +29,82 @@ function dayLabel(date: Date): string {
   return date.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })
 }
 
-/** Scan history — real Supabase rows when signed in, sample data otherwise. */
 function HistoryScreen() {
+  useScreen('History')
   const [query, setQuery] = useState('')
-  const { session, loading } = useAuth()
-  const {
-    data: realScans,
-    isPending: historyPending,
-    isError: historyFailed,
-    refetch: refetchHistory,
-  } = useScanHistory(session?.user.id)
+  const [confirmClear, setConfirmClear] = useState(false)
+  const { session, loading: checkingSession } = useAuth()
+  const { scans, loading, failed, retry } = useScanHistory(session?.user.id)
   const currentVerdict = useCurrentVerdict()
-  const signedIn = Boolean(session)
-
-  const entries = useMemo<HistoryEntry[]>(() => {
-    if (signedIn) {
-      return (realScans ?? []).map((scan) => ({
-        key: scan.id,
-        barcode: scan.barcode,
-        name: scan.product?.name ?? `Barcode ${scan.barcode}`,
-        brand: scan.product?.brand ?? '',
-        scannedAt: scan.scannedAt,
-        score: scan.score,
-        verdict: currentVerdict(scan.product),
-      }))
-    }
-    return MOCK_SCANS.flatMap((scan) => {
-      const product = findProduct(scan.barcode)
-      if (!product) return []
-      return [
-        {
-          key: `${scan.barcode}-${scan.scannedAt.getTime()}`,
-          barcode: scan.barcode,
-          name: product.name,
-          brand: product.brand,
-          scannedAt: scan.scannedAt,
-          score: product.score,
-          verdict: currentVerdict(product),
-        },
-      ]
-    })
-  }, [signedIn, realScans, currentVerdict])
+  const phoneCount = usePhoneScansStore((s) => s.scans.length)
+  const clearScans = usePhoneScansStore((s) => s.clearScans)
 
   const groups = useMemo(() => {
     const needle = query.trim().toLowerCase()
-    const filtered = entries
-      .filter(
-        (entry) =>
-          !needle ||
-          entry.name.toLowerCase().includes(needle) ||
-          entry.brand.toLowerCase().includes(needle),
-      )
-      .sort((a, b) => b.scannedAt.getTime() - a.scannedAt.getTime())
-
-    const byDay = new Map<string, HistoryEntry[]>()
-    for (const entry of filtered) {
-      const label = dayLabel(entry.scannedAt)
-      byDay.set(label, [...(byDay.get(label) ?? []), entry])
+    const byDay = new Map<string, ScanHistoryEntry[]>()
+    for (const scan of scans) {
+      const text = `${scan.product?.name ?? ''} ${scan.product?.brand ?? ''} ${scan.barcode}`
+      if (needle && !text.toLowerCase().includes(needle)) continue
+      const label = dayLabel(scan.scannedAt)
+      byDay.set(label, [...(byDay.get(label) ?? []), scan])
     }
     return [...byDay.entries()]
-  }, [entries, query])
+  }, [scans, query])
 
-  const busy = loading || (signedIn && historyPending)
+  const busy = checkingSession || loading
 
   return (
     <div className="mx-auto flex w-full max-w-md flex-col gap-4 px-4 pb-[calc(96px+env(safe-area-inset-bottom))] pt-[calc(16px+env(safe-area-inset-top))]">
       <header>
         <h1 className="text-2xl font-bold text-ink">History</h1>
         <p className="mt-0.5 text-sm text-ink-muted">
-          {signedIn
-            ? 'Your scans, checked against your profile as it is now.'
-            : 'Sample scans — sign in to sync your real history.'}
+          Checked against your profile as it is now.
+          {!checkingSession && !session && ' Kept on this phone.'}
         </p>
       </header>
 
-      <div className="relative">
-        <Search
-          aria-hidden="true"
-          size={20}
-          strokeWidth={2}
-          className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-muted"
-        />
-        <label className="sr-only" htmlFor="history-search">
-          Search scans
-        </label>
-        <input
-          id="history-search"
-          type="search"
-          placeholder="Search by product or brand"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          className="min-h-12 w-full rounded-xl border border-ink/15 bg-surface pl-10 pr-4 text-base text-ink placeholder:text-ink-muted focus:border-brand-400 focus:outline-none"
-        />
-      </div>
+      {scans.length > 0 && (
+        <div className="relative">
+          <Search
+            aria-hidden="true"
+            size={20}
+            strokeWidth={2}
+            className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-muted"
+          />
+          <label className="sr-only" htmlFor="history-search">
+            Search scans
+          </label>
+          <input
+            id="history-search"
+            type="search"
+            placeholder="Search scans"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            className={`${fieldClass} pl-10`}
+          />
+        </div>
+      )}
+
+      {failed && (
+        // A failed load must never look like "you have no scans".
+        <section role="alert" className={`flex flex-col items-start gap-3 p-4 ${cardClass}`}>
+          <div>
+            <h2 className="text-base font-bold text-ink">
+              We couldn&apos;t load the scans in your account
+            </h2>
+            <p className="mt-0.5 text-sm text-ink-muted">
+              They&apos;re still there. Check your connection and try again.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={retry}
+            className="min-h-11 rounded-xl bg-brand-700 px-5 text-sm font-semibold text-on-brand transition-colors active:scale-[0.98]"
+          >
+            Try again
+          </button>
+        </section>
+      )}
 
       {busy ? (
         <div aria-busy="true" className="flex flex-col gap-2">
@@ -133,83 +113,42 @@ function HistoryScreen() {
             <div key={i} aria-hidden="true" className="h-[76px] animate-pulse rounded-2xl bg-ink/10" />
           ))}
         </div>
-      ) : historyFailed ? (
-        // A failed load must never look like "you have no scans" — this is a
-        // safety record, and silently showing it as empty is misinformation.
-        <section
-          role="alert"
-          className="flex flex-col items-center gap-3 rounded-2xl bg-surface p-8 text-center shadow-[0_8px_32px_rgba(23,29,20,0.08)]"
-        >
-          <ScanLine aria-hidden="true" size={40} strokeWidth={2} className="text-danger-500" />
-          <h2 className="text-base font-bold text-ink">We couldn&apos;t load your history</h2>
-          <p className="text-sm text-ink-muted">
-            Your scans are safe — we just couldn&apos;t reach the server. Check your
-            connection and try again.
-          </p>
-          <button
-            type="button"
-            onClick={() => void refetchHistory()}
-            className="min-h-11 rounded-xl bg-brand-700 px-5 text-sm font-semibold text-on-brand transition-colors active:scale-[0.98]"
-          >
-            Try again
-          </button>
-        </section>
-      ) : groups.length === 0 ? (
-        <section className="flex flex-col items-center gap-3 rounded-2xl bg-surface p-8 text-center shadow-[0_8px_32px_rgba(23,29,20,0.08)]">
-          <ScanLine aria-hidden="true" size={40} strokeWidth={2} className="text-ink-muted" />
-          <h2 className="text-base font-bold text-ink">
-            {query ? 'No scans match your search' : 'No scans yet'}
-          </h2>
-          <p className="text-sm text-ink-muted">
-            {query ? 'Try a different product or brand name.' : 'Scan your first product to start your history.'}
-          </p>
-          {!query && (
-            <Link
-              to="/scan"
-              className="mt-1 flex min-h-11 items-center gap-2 rounded-xl bg-brand-700 px-5 font-semibold text-on-brand transition-transform active:scale-[0.98]"
-            >
-              <ScanLine aria-hidden="true" size={20} strokeWidth={2} />
-              Scan a product
-            </Link>
-          )}
-        </section>
-      ) : (
-        groups.map(([label, dayEntries]) => (
+      ) : groups.length > 0 ? (
+        groups.map(([label, dayScans]) => (
           <section key={label} aria-label={label}>
-            <h2 className="px-1 text-sm font-semibold uppercase tracking-wide text-ink-muted">
-              {label}
-            </h2>
+            <h2 className="px-1 text-sm font-semibold text-ink-muted">{label}</h2>
             <ul className="mt-2 flex flex-col gap-2">
-              {dayEntries.map((entry) => (
-                <li key={entry.key}>
+              {dayScans.map((scan) => (
+                <li key={scan.id}>
                   <Link
                     to="/product/$barcode"
-                    params={{ barcode: entry.barcode }}
-                    className="flex min-h-11 items-center justify-between gap-3 rounded-2xl bg-surface p-4 shadow-[0_8px_32px_rgba(23,29,20,0.08)] transition-transform active:scale-[0.98]"
+                    params={{ barcode: scan.barcode }}
+                    className={`flex min-h-11 flex-wrap items-center gap-x-3 gap-y-2 p-4 transition-transform active:scale-[0.98] ${cardClass}`}
                   >
-                    <span className="min-w-0">
-                      <span className="block truncate text-sm font-semibold text-ink">
-                        {entry.name}
+                    {/* Takes the whole row when the text is too big to share it. */}
+                    <span className="min-w-[45%] flex-[1_1_0%]">
+                      <span className="line-clamp-2 text-sm font-semibold break-words text-ink">
+                        {scan.product?.name ?? `Barcode ${scan.barcode}`}
                       </span>
-                      <span className="block truncate text-xs text-ink-muted">
-                        {entry.brand ? `${entry.brand} · ` : ''}
-                        {entry.scannedAt.toLocaleTimeString(undefined, {
+                      <span className="block text-sm break-words text-ink-muted">
+                        {scan.product?.brand ? `${scan.product.brand} · ` : ''}
+                        {scan.scannedAt.toLocaleTimeString(undefined, {
                           hour: '2-digit',
                           minute: '2-digit',
                         })}
                       </span>
                     </span>
-                    <span className="flex shrink-0 items-center gap-2">
-                      {entry.score !== null && (
+                    <span className="flex flex-wrap items-center gap-2">
+                      {scan.score !== null && (
                         <span className="text-base font-bold tabular-nums text-ink">
-                          {entry.score}
+                          {scan.score}
                           <span className="text-xs font-semibold text-ink-muted">
                             {' '}
-                            · {gradeBand(entry.score)}
+                            · {gradeForScore(scan.score)}
                           </span>
                         </span>
                       )}
-                      <VerdictChip verdict={entry.verdict} />
+                      <VerdictChip verdict={currentVerdict(scan.product)} />
                     </span>
                   </Link>
                 </li>
@@ -217,6 +156,78 @@ function HistoryScreen() {
             </ul>
           </section>
         ))
+      ) : query ? (
+        <section className={`p-8 text-center ${cardClass}`}>
+          <h2 className="text-base font-bold text-ink">No scans match your search</h2>
+          <p className="mt-1 text-sm text-ink-muted">Try a different product or brand name.</p>
+        </section>
+      ) : (
+        !failed && (
+          <section className={`flex flex-col items-center gap-3 p-8 text-center ${cardClass}`}>
+            <ScanLine aria-hidden="true" size={40} strokeWidth={2} className="text-ink-muted" />
+            <h2 className="text-base font-bold text-ink">No scans yet</h2>
+            <p className="text-sm text-ink-muted">Scan your first product to start your history.</p>
+            <Link
+              to="/scan"
+              className="mt-1 flex min-h-11 items-center gap-2 rounded-xl bg-brand-700 px-5 font-semibold text-on-brand transition-transform active:scale-[0.98]"
+            >
+              <ScanLine aria-hidden="true" size={20} strokeWidth={2} />
+              Scan a product
+            </Link>
+          </section>
+        )
+      )}
+
+      {!busy && scans.length >= HISTORY_LIMIT && !query && (
+        <p className="px-1 text-sm text-ink-muted">Showing your latest {HISTORY_LIMIT} scans.</p>
+      )}
+
+      {phoneCount > 0 && (
+        <div className="px-1">
+          {session && (
+            <p className="text-sm text-ink-muted">
+              Scans made while signed out stay on this phone. They aren&apos;t added to your account.
+            </p>
+          )}
+          <button
+            type="button"
+            onClick={() => setConfirmClear(true)}
+            className="min-h-11 text-sm font-semibold text-danger-500 underline underline-offset-2"
+          >
+            Clear scans on this phone
+          </button>
+        </div>
+      )}
+
+      {confirmClear && (
+        <Dialog labelledBy="clear-title" onClose={() => setConfirmClear(false)}>
+          <h2 id="clear-title" className="text-lg font-bold">
+            Clear the scans on this phone?
+          </h2>
+          <p className="mt-1 text-sm text-ink-muted">
+            You can&apos;t undo this.{session && ' Scans in your account stay.'}
+          </p>
+          <div className="mt-4 flex flex-col gap-2">
+            <button
+              type="button"
+              className={dangerButton}
+              onClick={() => {
+                clearScans()
+                setConfirmClear(false)
+              }}
+            >
+              Clear scans
+            </button>
+            <button
+              type="button"
+              data-autofocus
+              onClick={() => setConfirmClear(false)}
+              className={secondaryButton}
+            >
+              Keep them
+            </button>
+          </div>
+        </Dialog>
       )}
     </div>
   )

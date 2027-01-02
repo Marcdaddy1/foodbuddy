@@ -1,9 +1,10 @@
-import { gradeBand, type GradeBand } from '../lib/mock-catalog'
+import { gradeForScore } from '../lib/scoring'
+import type { GradeBand } from '../lib/scoring/types'
 
 /** Ring + number color per grade band: A/B green territory, C caution, D/E avoid. */
 const BAND_CLASS: Record<GradeBand, { stroke: string; text: string }> = {
   A: { stroke: 'stroke-verdict-safe', text: 'text-verdict-safe' },
-  B: { stroke: 'stroke-brand-400', text: 'text-brand-700' },
+  B: { stroke: 'stroke-brand-700', text: 'text-brand-700' },
   C: { stroke: 'stroke-verdict-caution', text: 'text-verdict-caution' },
   D: { stroke: 'stroke-verdict-avoid', text: 'text-verdict-avoid' },
   E: { stroke: 'stroke-verdict-avoid', text: 'text-verdict-avoid' },
@@ -14,7 +15,7 @@ const BAND_CLASS: Record<GradeBand, { stroke: string; text: string }> = {
  * (A 80+, B 60–79, C 40–59, D 20–39, E <20). Number + letter inside the ring.
  */
 export function ScoreRing({ score, size = 132 }: { score: number; size?: number }) {
-  const band = gradeBand(score)
+  const band = gradeForScore(score)
   const cls = BAND_CLASS[band]
   const radius = 54
   const circumference = 2 * Math.PI * radius
@@ -24,7 +25,7 @@ export function ScoreRing({ score, size = 132 }: { score: number; size?: number 
     <div
       role="img"
       aria-label={`Health score ${score} out of 100, grade ${band}`}
-      className="relative inline-flex items-center justify-center"
+      className="relative inline-flex shrink-0 items-center justify-center"
       style={{ width: size, height: size }}
     >
       <svg viewBox="0 0 128 128" width={size} height={size} aria-hidden="true">

@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { clearLocalPersonalData, deleteAccount, exportMyData } from './account'
 import { DIETARY_PROFILE_STORAGE_KEY, useDietaryProfileStore } from '../stores/dietary-profile'
+import { useListsStore } from '../stores/lists'
+import { PHONE_SCANS_STORAGE_KEY, usePhoneScansStore } from '../stores/phone-scans'
 
 const mocks = vi.hoisted(() => ({
   getSession: vi.fn(),
@@ -36,6 +38,8 @@ const NO_SESSION = { data: { session: null } }
 beforeEach(() => {
   vi.clearAllMocks()
   useDietaryProfileStore.getState().reset()
+  useListsStore.getState().clearLists()
+  usePhoneScansStore.getState().clearScans()
   localStorage.clear()
   mocks.query.mockReturnValue({ data: null, error: null })
   mocks.signOut.mockResolvedValue({ error: null })
@@ -52,6 +56,17 @@ describe('clearLocalPersonalData', () => {
     useDietaryProfileStore.getState().toggleAllergy('en:milk')
     clearLocalPersonalData()
     expect(useDietaryProfileStore.getState().allergies).toEqual([])
+  })
+
+  it('clears the scans and lists on this phone', () => {
+    useListsStore.getState().addList('Weekly shop')
+    usePhoneScansStore.setState({
+      scans: [{ id: 'a', barcode: '1', scannedAt: '2027-01-01T10:00:00Z', score: 1, product: null }],
+    })
+    clearLocalPersonalData()
+    expect(useListsStore.getState().lists).toEqual([])
+    expect(usePhoneScansStore.getState().scans).toEqual([])
+    expect(localStorage.getItem(PHONE_SCANS_STORAGE_KEY)).toBeNull()
   })
 })
 
@@ -140,6 +155,17 @@ describe('exportMyData', () => {
     expect(result.ok && result.data.dietaryProfileOnThisDevice).toMatchObject({
       allergies: [{ tag: 'en:milk', severity: 'moderate' }],
     })
+  })
+
+  it('includes the scans and lists that are only on this phone', async () => {
+    useListsStore.getState().addList('Weekly shop')
+    usePhoneScansStore.setState({
+      scans: [{ id: 'a', barcode: '123', scannedAt: '2027-01-01T10:00:00Z', score: 1, product: null }],
+    })
+    mocks.getSession.mockResolvedValue(SESSION)
+    const result = await exportMyData()
+    expect(result.ok && result.data.listsOnThisDevice).toHaveLength(1)
+    expect(result.ok && result.data.scansOnThisDevice).toMatchObject([{ barcode: '123' }])
   })
 
   it('leaves out a phone copy that belongs to someone else', async () => {

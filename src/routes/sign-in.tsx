@@ -1,13 +1,18 @@
 import { useState } from 'react'
 import { createFileRoute, Link, useNavigate } from '@tanstack/react-router'
 import { ArrowLeft, Leaf } from 'lucide-react'
+import { BackButton } from '../components/BackButton'
+import { cardClass, fieldClass, primaryButton } from '../components/styles'
+import { useScreen } from '../hooks/useScreen'
+import { authErrorMessage } from '../lib/auth-errors'
+import { resetPasswordLink, signedInLink, startGoogleSignIn, useAuthLinkError } from '../lib/auth-links'
 import { supabase } from '../lib/supabase'
 
 export const Route = createFileRoute('/sign-in')({
   component: SignInScreen,
 })
 
-type Mode = 'sign-in' | 'sign-up'
+type Mode = 'sign-in' | 'sign-up' | 'reset'
 
 /** Official multicolour Google "G" (brand guidelines require it unaltered). */
 function GoogleMark() {
@@ -33,8 +38,34 @@ function GoogleMark() {
   )
 }
 
-const inputClass =
-  'min-h-12 rounded-xl border border-ink/15 bg-surface px-4 text-base text-ink outline-none placeholder:text-ink-muted focus:border-brand-400 focus:ring-2 focus:ring-brand-400/30'
+const MIN_PASSWORD_LENGTH = 8
+
+const linkButton =
+  'min-h-11 text-left text-sm font-semibold text-brand-700 underline underline-offset-2'
+
+const COPY: Record<Mode, { title: string; intro: string; submit: string; switchTo: Mode; switchLabel: string }> = {
+  'sign-in': {
+    title: 'Welcome back',
+    intro: 'Sign in to keep your scans, and your profile if you choose, in your account.',
+    submit: 'Sign in',
+    switchTo: 'sign-up',
+    switchLabel: 'New here? Create an account',
+  },
+  'sign-up': {
+    title: 'Create your account',
+    intro: 'Your dietary profile stays private to you.',
+    submit: 'Create account',
+    switchTo: 'sign-in',
+    switchLabel: 'Already have an account? Sign in',
+  },
+  reset: {
+    title: 'Reset your password',
+    intro: "Enter your email and we'll send you a link to set a new one.",
+    submit: 'Send the link',
+    switchTo: 'sign-in',
+    switchLabel: 'Back to sign in',
+  },
+}
 
 function SignInScreen() {
   const navigate = useNavigate()
@@ -44,6 +75,9 @@ function SignInScreen() {
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
+  const linkError = useAuthLinkError((s) => s.message)
+  const copy = COPY[mode]
+  useScreen(copy.title)
 
   if (!supabase) {
     return (
@@ -67,108 +101,108 @@ function SignInScreen() {
   }
   const client = supabase
 
-  async function handleGoogleSignIn() {
+  function begin() {
     setError(null)
     setNotice(null)
+    useAuthLinkError.setState({ message: null })
     setSubmitting(true)
+  }
+
+  function switchMode(next: Mode) {
+    setMode(next)
+    setError(null)
+    setNotice(null)
+    useAuthLinkError.setState({ message: null })
+  }
+
+  async function handleGoogleSignIn() {
+    begin()
     try {
-      // Full-page redirect to Google; Supabase sends the user back here.
-      // window.location.origin must be allowlisted in Auth > URL Configuration.
-      const { error: oauthError } = await client.auth.signInWithOAuth({
-        provider: 'google',
-        options: { redirectTo: window.location.origin },
-      })
-      if (oauthError) {
-        setError(oauthError.message)
-        setSubmitting(false)
-      }
-      // On success the browser navigates away — no state reset needed.
+      const { error: oauthError } = await startGoogleSignIn(() => setSubmitting(false))
+      if (!oauthError) return
+      setError(authErrorMessage(oauthError))
     } catch {
-      setError('Could not start Google sign-in. Try again.')
-      setSubmitting(false)
+      setError("We couldn't open Google sign-in. Try again, or use your email.")
     }
+    setSubmitting(false)
+  }
+
+  /** Returns what to tell them, or null once they are signed in. */
+  async function submitForm(): Promise<string | null> {
+    if (mode === 'reset') {
+      const { error: resetError } = await client.auth.resetPasswordForEmail(email, {
+        redirectTo: resetPasswordLink(),
+      })
+      if (resetError) throw resetError
+      // Never says whether the account exists.
+      return `If there's an account for ${email}, we've sent a link. Open it on this device.`
+    }
+    if (mode === 'sign-in') {
+      const { error: signInError } = await client.auth.signInWithPassword({ email, password })
+      if (signInError) throw signInError
+      return null
+    }
+    const { data, error: signUpError } = await client.auth.signUp({
+      email,
+      password,
+      options: { emailRedirectTo: signedInLink() },
+    })
+    if (signUpError) throw signUpError
+    return data.session ? null : 'Check your inbox to confirm your email, then sign in.'
   }
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    setError(null)
-    setNotice(null)
-    setSubmitting(true)
+    begin()
     try {
-      if (mode === 'sign-in') {
-        const { error: signInError } = await client.auth.signInWithPassword({
-          email,
-          password,
-        })
-        if (signInError) {
-          setError(signInError.message)
-          return
-        }
-        await navigate({ to: '/' })
-      } else {
-        const { data, error: signUpError } = await client.auth.signUp({
-          email,
-          password,
-        })
-        if (signUpError) {
-          setError(signUpError.message)
-          return
-        }
-        if (data.session) {
-          await navigate({ to: '/' })
-        } else {
-          setNotice('Check your inbox to confirm your email, then sign in.')
-        }
-      }
+      const message = await submitForm()
+      if (message === null) await navigate({ to: '/' })
+      else setNotice(message)
+    } catch (err) {
+      setError(authErrorMessage(err))
     } finally {
       setSubmitting(false)
     }
   }
 
+  const shownError = error ?? linkError
+
   return (
     <div className="mx-auto flex w-full max-w-md flex-col px-4 pb-[calc(24px+env(safe-area-inset-bottom))] pt-[calc(12px+env(safe-area-inset-top))]">
       <header className="flex items-center gap-2">
-        <Link
-          to="/"
-          aria-label="Back home"
-          className="flex min-h-11 min-w-11 items-center justify-center rounded-xl text-ink transition-colors hover:bg-surface active:scale-[0.98]"
-        >
-          <ArrowLeft aria-hidden="true" size={24} strokeWidth={2} />
-        </Link>
+        <BackButton />
       </header>
 
       <div className="mt-4 flex flex-col items-center text-center">
         <span className="flex h-14 w-14 items-center justify-center rounded-2xl bg-brand-700 text-on-brand">
           <Leaf aria-hidden="true" size={28} strokeWidth={2} />
         </span>
-        <h1 className="mt-3 text-2xl font-bold text-ink">
-          {mode === 'sign-in' ? 'Welcome back' : 'Create your account'}
-        </h1>
-        <p className="mt-1 text-sm text-ink-muted">
-          {mode === 'sign-in'
-            ? 'Sign in to sync your profile and history.'
-            : 'Your dietary profile stays private to you.'}
-        </p>
+        <h1 className="mt-3 text-2xl font-bold text-ink">{copy.title}</h1>
+        <p className="mt-1 text-sm text-ink-muted">{copy.intro}</p>
       </div>
 
-      <section className="mt-6 rounded-2xl bg-surface p-5 shadow-[0_8px_32px_rgba(23,29,20,0.08)]">
-        <button
-          type="button"
-          disabled={submitting}
-          onClick={handleGoogleSignIn}
-          className="flex min-h-12 w-full items-center justify-center gap-3 rounded-xl border border-ink/15 bg-surface px-5 text-base font-semibold text-ink transition-colors hover:bg-surface-muted active:scale-[0.98] disabled:opacity-60"
-        >
-          <GoogleMark />
-          Continue with Google
-        </button>
+      <section className={`mt-6 p-5 ${cardClass}`}>
+        {mode !== 'reset' && (
+          <>
+            <button
+              type="button"
+              disabled={submitting}
+              onClick={() => void handleGoogleSignIn()}
+              className="flex min-h-12 w-full items-center justify-center gap-3 rounded-xl border border-outline bg-surface px-5 text-base font-semibold text-ink transition-colors hover:bg-surface-muted active:scale-[0.98] disabled:opacity-60"
+            >
+              <GoogleMark />
+              Continue with Google
+            </button>
 
-        <div className="my-4 flex items-center gap-3" aria-hidden="true">
-          <span className="h-px flex-1 bg-ink/10" />
-          <span className="text-xs font-medium uppercase tracking-wide text-ink-muted">or</span>
-          <span className="h-px flex-1 bg-ink/10" />
-        </div>
+            <div className="my-4 flex items-center gap-3" aria-hidden="true">
+              <span className="h-px flex-1 bg-ink/10" />
+              <span className="text-sm text-ink-muted">or</span>
+              <span className="h-px flex-1 bg-ink/10" />
+            </div>
+          </>
+        )}
 
-        <form className="flex flex-col gap-3" onSubmit={handleSubmit}>
+        <form className="flex flex-col gap-3" onSubmit={(event) => void handleSubmit(event)}>
           <label className="flex flex-col gap-1 text-sm font-medium text-ink">
             Email
             <input
@@ -177,25 +211,36 @@ function SignInScreen() {
               autoComplete="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              className={inputClass}
+              className={fieldClass}
             />
           </label>
-          <label className="flex flex-col gap-1 text-sm font-medium text-ink">
-            Password
-            <input
-              type="password"
-              required
-              minLength={8}
-              autoComplete={mode === 'sign-in' ? 'current-password' : 'new-password'}
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              className={inputClass}
-            />
-          </label>
+          {mode !== 'reset' && (
+            <div className="flex flex-col gap-1">
+              <label htmlFor="password" className="text-sm font-medium text-ink">
+                Password
+              </label>
+              <input
+                id="password"
+                type="password"
+                required
+                minLength={mode === 'sign-up' ? MIN_PASSWORD_LENGTH : undefined}
+                aria-describedby={mode === 'sign-up' ? 'password-rule' : undefined}
+                autoComplete={mode === 'sign-in' ? 'current-password' : 'new-password'}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                className={fieldClass}
+              />
+              {mode === 'sign-up' && (
+                <p id="password-rule" className="text-sm text-ink-muted">
+                  At least {MIN_PASSWORD_LENGTH} characters.
+                </p>
+              )}
+            </div>
+          )}
 
-          {error && (
+          {shownError && (
             <p role="alert" className="text-sm font-medium text-danger-500">
-              {error}
+              {shownError}
             </p>
           )}
           {notice && (
@@ -204,26 +249,21 @@ function SignInScreen() {
             </p>
           )}
 
-          <button
-            type="submit"
-            disabled={submitting}
-            className="mt-1 min-h-12 rounded-xl bg-brand-700 px-5 text-base font-semibold text-on-brand transition-colors active:scale-[0.98] disabled:opacity-60"
-          >
-            {submitting ? 'Working…' : mode === 'sign-in' ? 'Sign in' : 'Sign up'}
+          <button type="submit" disabled={submitting} className={`mt-1 ${primaryButton}`}>
+            {submitting ? 'Working…' : copy.submit}
           </button>
         </form>
 
-        <button
-          type="button"
-          className="mt-4 min-h-11 text-sm font-semibold text-brand-700 underline underline-offset-2"
-          onClick={() => {
-            setMode(mode === 'sign-in' ? 'sign-up' : 'sign-in')
-            setError(null)
-            setNotice(null)
-          }}
-        >
-          {mode === 'sign-in' ? 'New here? Create an account' : 'Already have an account? Sign in'}
-        </button>
+        <div className="mt-3 flex flex-col items-start">
+          {mode === 'sign-in' && (
+            <button type="button" className={linkButton} onClick={() => switchMode('reset')}>
+              Forgot your password?
+            </button>
+          )}
+          <button type="button" className={linkButton} onClick={() => switchMode(copy.switchTo)}>
+            {copy.switchLabel}
+          </button>
+        </div>
       </section>
     </div>
   )
