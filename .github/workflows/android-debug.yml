@@ -24,8 +24,18 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      # Public client values, shipped inside every build. Without them the app
+      # still builds, but has no sign-in, history or saved products.
       - name: Build web assets
-        run: npm run build
+        env:
+          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
+        run: |
+          if [ -z "$VITE_SUPABASE_URL" ] || [ -z "$VITE_SUPABASE_ANON_KEY" ]; then
+            echo "::error::Supabase settings are missing, so sign-in would not work in this build."
+            exit 1
+          fi
+          npm run build
 
       - name: Sync Capacitor Android
         run: npx cap sync android
