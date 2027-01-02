@@ -26,10 +26,10 @@ const BARILLA = '8076800105057'
 const OREO = '7622210449283'
 
 describe('deriveVerdict', () => {
-  it('returns Safe with an explanatory rule when the profile is empty', () => {
+  it('never says Safe when the profile is empty', () => {
     const result = deriveVerdict(product(NUTELLA), EMPTY_PROFILE)
-    expect(result.verdict).toBe('safe')
-    expect(result.rule).toMatch(/no conflicts/i)
+    expect(result.verdict).toBe('unchecked')
+    expect(result.rule).toMatch(/haven't checked/i)
   })
 
   it('returns Avoid with the triggering rule when a declared allergen is present', () => {
@@ -64,7 +64,7 @@ describe('deriveVerdict', () => {
 
   it('does not flag unknown ingredients when no allergies are declared', () => {
     const result = deriveVerdict(product(COCA_COLA), EMPTY_PROFILE)
-    expect(result.verdict).toBe('safe')
+    expect(result.verdict).toBe('unchecked')
   })
 
   it('a hard "contains" hit outranks a may-contain hit', () => {
@@ -144,7 +144,7 @@ describe('deriveVerdict with NormalizedProduct-shaped input (real OFF data)', ()
       profile({ allergies: [{ tag: 'en:milk', severity: 'severe' }] }),
     )
     expect(result.verdict).toBe('avoid')
-    expect(result.rule).toMatch(/severe/i)
+    expect(result.rule).toMatch(/you set this to avoid/i)
   })
 
   it('product-level allergen tag alone (no ingredient rows) => Avoid with rule text', () => {
@@ -168,14 +168,14 @@ describe('deriveVerdict with NormalizedProduct-shaped input (real OFF data)', ()
     expect(result.rule).toMatch(/can't be fully verified/i)
   })
 
-  it('unknown ingredient without any declared allergy stays Safe', () => {
+  it('unknown ingredient without any declared allergy is not checked', () => {
     const result = deriveVerdict(
       normalizedProduct({
         ingredients: [{ name: 'Piments rouges', riskClass: 'unknown', allergenTags: [] }],
       }),
       EMPTY_PROFILE,
     )
-    expect(result.verdict).toBe('safe')
+    expect(result.verdict).toBe('unchecked')
   })
 
   it('a "contains" allergen outranks traces of another declared allergen', () => {

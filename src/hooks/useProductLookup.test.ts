@@ -156,3 +156,48 @@ describe('isValidBarcode', () => {
     expect(isValidBarcode('30176204ABC03')).toBe(false)
   })
 })
+
+describe('weak signal', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('stops waiting for our own copy after 2.5 s and asks Open Food Facts', async () => {
+    vi.useFakeTimers()
+    mocks.maybeSingle.mockReturnValue(new Promise(() => {}))
+    fetchMock.mockResolvedValue(jsonResponse(OFF_NUTELLA))
+
+    const lookup = lookupProduct('3017620422003')
+    await vi.advanceTimersByTimeAsync(2_400)
+    expect(fetchMock).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(200)
+    expect((await lookup).source).toBe('off')
+  })
+
+  it('still uses our copy if it turns up late and Open Food Facts fails', async () => {
+    vi.useFakeTimers()
+    mocks.maybeSingle.mockReturnValue(
+      new Promise((resolve) => setTimeout(() => resolve({ data: row(STALE), error: null }), 3_000)),
+    )
+    fetchMock.mockImplementation(
+      () => new Promise((_, reject) => setTimeout(() => reject(new TypeError('Failed to fetch')), 4_000)),
+    )
+
+    const lookup = lookupProduct('3017620422003')
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(await lookup).toMatchObject({ name: 'Nutella (cached)', stale: true })
+  })
+})
+
+describe('record date', () => {
+  it('comes from Open Food Facts, or from our copy when it was saved', async () => {
+    mocks.maybeSingle.mockResolvedValue({
+      data: { ...row(FRESH), nutriments: { _last_modified_t: 1_700_000_000 } },
+      error: null,
+    })
+    expect((await lookupProduct('3017620422003')).recordUpdatedAt).toBe('2023-11-14T22:13:20.000Z')
+
+    mocks.maybeSingle.mockResolvedValue({ data: row(FRESH), error: null })
+    expect((await lookupProduct('3017620422003')).recordUpdatedAt).toBeNull()
+  })
+})

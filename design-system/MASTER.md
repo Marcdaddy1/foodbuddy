@@ -52,7 +52,8 @@ Verdict banners use a tinted background (e.g. `safe/10`), a 1px border of the ve
 
 ## Component canon
 
-- **VerdictBanner**: icon (ShieldCheck / AlertTriangle / OctagonX) + label ("Safe for you" / "Caution" / "Avoid") + triggering rule line ("Contains milk — your allergy"). Tinted bg, colored border, dark text.
+- **VerdictBanner**: icon (ShieldCheck / AlertTriangle / OctagonX) + label ("Safe for you" / "Caution" / "Avoid") + every reason, worst first ("Contains milk — your allergy"). Tinted bg, colored border, dark text. Safe and Caution always end with a "check the label" line.
+- **VerdictBanner, not checked**: ShieldQuestionMark + "Not checked", plain surface, ink border. Used whenever no allergies are set. Never green, and never one of the three verdict colors: it is not an answer.
 - **ScoreRing**: 0–100 with grade band letter (A 80+, B 60–79, C 40–59, D 20–39, E <20), ring color = band, number + letter inside, `tabular-nums`.
 - **IngredientRow**: name + risk chip (icon+label, tinted) — tappable → detail sheet.
 - **Card**: surface, rounded-2xl, soft shadow, `p-4`.

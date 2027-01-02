@@ -26,7 +26,7 @@ import { DIET_PATTERN_OPTIONS, deriveVerdict, type VerdictProduct } from './diet
 const ANIMAL_DIETS = ['vegan', 'vegetarian', 'pescatarian'] as const
 
 const verdict = (product: VerdictProduct, ...dietPatterns: string[]) =>
-  deriveVerdict(product, { allergies: [], intolerances: [], customAvoid: [], dietPatterns })
+  deriveVerdict(product, { allergies: [], intolerances: [], customAvoid: [], dietPatterns, noAllergies: true })
 
 /** A live Open Food Facts payload, through the real normaliser. */
 const live = (over: Record<string, unknown>) =>
@@ -62,21 +62,21 @@ describe('diet matrix — the four reported false Safes', () => {
   const pie = 'Wheat flour, beef (25%), water, onion, beef gelatine, salt'
 
   it.each(['vegan', 'vegetarian'])('beef and gelatine pie is Caution for %s', (diet) => {
-    expect(verdict(cached(pie), diet)).toEqual({
+    expect(verdict(cached(pie), diet)).toMatchObject({
       verdict: 'caution',
       rule: `Contains beef — not ${diet}`,
     })
   })
 
   it('beef pie is Caution for pescatarian', () => {
-    expect(verdict(cached('Wheat flour, beef, water, salt'), 'pescatarian')).toEqual({
+    expect(verdict(cached('Wheat flour, beef, water, salt'), 'pescatarian')).toMatchObject({
       verdict: 'caution',
       rule: 'Contains beef — not pescatarian',
     })
   })
 
   it('sweets with 60 g of sugar are Caution for low sugar', () => {
-    expect(verdict(sweet(60), 'low-sugar')).toEqual({
+    expect(verdict(sweet(60), 'low-sugar')).toMatchObject({
       verdict: 'caution',
       rule: 'Sugar is 60 g per 100 g — over the 5 g low sugar limit',
     })
@@ -333,7 +333,7 @@ describe('diet matrix — animal words that are not animals', () => {
 describe('diet matrix — data that could not be checked is never Safe', () => {
   it.each(ANIMAL_DIETS)('no ingredient list: Caution with a reason for %s', (diet) => {
     for (const p of [live({}), cached(null), cached(' . '), live({ ingredients: [] })]) {
-      expect(verdict(p, diet)).toEqual({
+      expect(verdict(p, diet)).toMatchObject({
         verdict: 'caution',
         rule: `No ingredient list for this product — we can't check if it's ${diet}`,
       })
@@ -378,7 +378,7 @@ describe('diet matrix — data that could not be checked is never Safe', () => {
   it('an ingredient nobody recognised is Caution', () => {
     // OFF gives unrecognised text an id too; only is_in_taxonomy tells.
     const p = live({ ingredients: [{ id: 'fi:jauhettu-xyzzy', text: 'Jauhettu xyzzy', is_in_taxonomy: 0 }] })
-    expect(verdict(p, 'vegetarian')).toEqual({
+    expect(verdict(p, 'vegetarian')).toMatchObject({
       verdict: 'caution',
       rule: 'We can\'t tell what "Jauhettu xyzzy" is made from — check it\'s vegetarian',
     })
@@ -388,8 +388,8 @@ describe('diet matrix — data that could not be checked is never Safe', () => {
     expect(verdict(one('Salt'), 'halal').verdict).toBe('caution')
   })
 
-  it('no diet chosen: missing data stays Safe', () => {
-    expect(verdict(live({})).verdict).toBe('safe')
+  it('no diet chosen: missing data is no diet problem, and nothing was checked', () => {
+    expect(verdict(live({}))).toMatchObject({ verdict: 'unchecked', reasons: [] })
   })
 })
 
@@ -492,7 +492,7 @@ describe('diet matrix — low sugar', () => {
     expect(at(2.49).verdict).toBe('safe')
     expect(at(2.5).verdict).toBe('safe')
     for (const sugars of [2.51, 4, 5]) {
-      expect(at(sugars)).toEqual({
+      expect(at(sugars)).toMatchObject({
         verdict: 'caution',
         rule: `Sugar is ${sugars} g per 100 g — over the 2.5 g low sugar limit if this counts as a drink or other liquid`,
       })
@@ -531,7 +531,8 @@ describe('diet matrix — how reasons combine', () => {
       dietPatterns: ['vegan'],
       customAvoid: [],
     })
-    expect(result).toEqual({ verdict: 'avoid', rule: 'Contains milk — your allergy' })
+    expect(result).toMatchObject({ verdict: 'avoid', rule: 'Contains milk — your allergy' })
+    expect(result.reasons).toHaveLength(1)
   })
 })
 

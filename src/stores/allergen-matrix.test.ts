@@ -153,16 +153,16 @@ describe('conservative failure — absence of data is not evidence of safety', (
     expect(result.verdict).not.toBe('safe')
   })
 
-  it('stays Safe when the user has declared no allergies at all', () => {
+  it('is "not checked", neither Safe nor Caution, when no allergies are declared', () => {
     // The conservative rules must not fire for users with no profile, or every
-    // product would read Caution and the verdict would carry no information.
+    // product would read Caution. But Safe would claim a check we never made.
     const empty: VerdictProduct = {
       name: 'Mystery item',
       ingredients: [],
       allergenTags: [],
       tracesTags: [],
     }
-    expect(deriveVerdict(empty, NO_PROFILE).verdict).toBe('safe')
+    expect(deriveVerdict(empty, NO_PROFILE).verdict).toBe('unchecked')
   })
 })
 
@@ -173,7 +173,7 @@ describe('severity affects cross-contamination handling', () => {
       withAllergy('en:peanuts', 'severe'),
     )
     expect(result.verdict).toBe('avoid')
-    expect(result.rule).toMatch(/severe/i)
+    expect(result.rule).toMatch(/you set this to avoid/i)
   })
 
   it('keeps traces at Caution for a mild allergy', () => {

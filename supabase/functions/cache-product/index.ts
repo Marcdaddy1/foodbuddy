@@ -132,6 +132,10 @@ function normalizeForUpsert(barcode: string, raw: Record<string, unknown>): Prod
     TAXONOMY_TAG_RE.test(t),
   )
 
+  // When OFF last changed the record, in seconds. The app shows it to the user.
+  const modified = Number(raw.last_modified_t)
+  if (Number.isFinite(modified) && modified > 0) nutriments['_last_modified_t'] = modified
+
   const brands = asString(raw.brands)
 
   return {

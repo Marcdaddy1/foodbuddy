@@ -4,13 +4,13 @@ import { Plus, X, LogIn, ChevronRight, Download, Trash2 } from 'lucide-react'
 import { DeleteAccountDialog } from '../components/DeleteAccountDialog'
 import { ProfileSyncCard } from '../components/ProfileSyncCard'
 import { downloadJson, exportMyData } from '../lib/account'
+import { otherForm } from '../lib/avoid-list'
 import {
   ALLERGEN_OPTIONS,
   DIET_PATTERN_OPTIONS,
   INTOLERANCE_OPTIONS,
-  SEVERITIES,
+  allergenLabel,
   useDietaryProfileStore,
-  type AllergySeverity,
 } from '../stores/dietary-profile'
 import { useAuth } from '../hooks/useAuth'
 import { useConsentStore } from '../stores/consent'
@@ -58,6 +58,49 @@ function TogglePill({
   )
 }
 
+/**
+ * "May contain" is the one thing severity changes, so ask that instead.
+ * Saved as severity: 'severe' means Avoid, 'moderate' and 'mild' mean Caution.
+ */
+function MayContainChoice({
+  label,
+  name,
+  avoid,
+  onChange,
+}: {
+  label: string
+  name: string
+  avoid: boolean
+  onChange: (avoid: boolean) => void
+}) {
+  const options = [
+    { value: false, text: 'Caution' },
+    { value: true, text: 'Avoid' },
+  ]
+  return (
+    <fieldset className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+      <legend className="float-left text-sm font-medium text-ink">May contain {label.toLowerCase()}</legend>
+      <div className="flex gap-2">
+        {options.map(({ value, text }) => (
+          <label
+            key={text}
+            className="flex min-h-11 cursor-pointer items-center gap-2 rounded-xl border border-ink/50 px-3 text-sm font-semibold text-ink has-checked:border-brand-700 has-checked:bg-brand-700/10"
+          >
+            <input
+              type="radio"
+              name={name}
+              checked={avoid === value}
+              onChange={() => onChange(value)}
+              className="size-4 accent-brand-700"
+            />
+            {text}
+          </label>
+        ))}
+      </div>
+    </fieldset>
+  )
+}
+
 function ProfileScreen() {
   const navigate = useNavigate()
   const { session, loading, isConfigured, signOut } = useAuth()
@@ -73,6 +116,8 @@ function ProfileScreen() {
   const intolerances = useDietaryProfileStore((s) => s.intolerances)
   const dietPatterns = useDietaryProfileStore((s) => s.dietPatterns)
   const customAvoid = useDietaryProfileStore((s) => s.customAvoid)
+  const noAllergies = useDietaryProfileStore((s) => s.noAllergies)
+  const setNoAllergies = useDietaryProfileStore((s) => s.setNoAllergies)
   const toggleAllergy = useDietaryProfileStore((s) => s.toggleAllergy)
   const setAllergySeverity = useDietaryProfileStore((s) => s.setAllergySeverity)
   const toggleIntolerance = useDietaryProfileStore((s) => s.toggleIntolerance)
@@ -81,6 +126,7 @@ function ProfileScreen() {
   const removeCustomAvoid = useDietaryProfileStore((s) => s.removeCustomAvoid)
 
   const [avoidInput, setAvoidInput] = useState('')
+  const alsoFinds = customAvoid.flatMap((term) => otherForm(term) ?? [])
 
   function submitAvoid(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -132,36 +178,33 @@ function ProfileScreen() {
               onClick={() => toggleAllergy(option.tag)}
             />
           ))}
+          {/* Hidden once an allergy is picked, so one tap can never wipe the list. */}
+          {allergies.length === 0 && (
+            <TogglePill
+              label="I have none"
+              active={noAllergies}
+              onClick={() => setNoAllergies(!noAllergies)}
+            />
+          )}
         </div>
         {allergies.length > 0 && (
-          <ul className="mt-4 flex flex-col gap-2 border-t border-ink/10 pt-3">
-            {allergies.map((allergy) => {
-              const label =
-                ALLERGEN_OPTIONS.find((o) => o.tag === allergy.tag)?.label ?? allergy.tag
-              return (
-                <li key={allergy.tag} className="flex items-center justify-between gap-3">
-                  <span className="text-sm font-medium text-ink">{label} severity</span>
-                  <label className="sr-only" htmlFor={`severity-${allergy.tag}`}>
-                    {label} severity
-                  </label>
-                  <select
-                    id={`severity-${allergy.tag}`}
-                    value={allergy.severity}
-                    onChange={(e) =>
-                      setAllergySeverity(allergy.tag, e.target.value as AllergySeverity)
-                    }
-                    className="min-h-11 rounded-xl border border-ink/15 bg-surface px-3 text-sm font-semibold text-ink focus:border-brand-400 focus:outline-none"
-                  >
-                    {SEVERITIES.map((severity) => (
-                      <option key={severity} value={severity}>
-                        {severity.charAt(0).toUpperCase() + severity.slice(1)}
-                      </option>
-                    ))}
-                  </select>
-                </li>
-              )
-            })}
-          </ul>
+          <div className="mt-4 border-t border-ink/10 pt-3">
+            <h3 className="text-sm font-bold text-ink">If a label says &ldquo;may contain&rdquo;</h3>
+            <p className="mt-0.5 text-xs text-ink-muted">
+              Should we tell you to avoid it, or just to be careful?
+            </p>
+            <div className="mt-3 flex flex-col gap-3">
+              {allergies.map((allergy) => (
+                <MayContainChoice
+                  key={allergy.tag}
+                  name={`may-contain-${allergy.tag}`}
+                  label={allergenLabel(allergy.tag)}
+                  avoid={allergy.severity === 'severe'}
+                  onChange={(avoid) => setAllergySeverity(allergy.tag, avoid ? 'severe' : 'moderate')}
+                />
+              ))}
+            </div>
+          </div>
         )}
       </SectionCard>
 
@@ -193,7 +236,7 @@ function ProfileScreen() {
 
       <SectionCard
         title="Custom avoid list"
-        hint="Ingredients you personally avoid — matched by name."
+        hint="Anything else to avoid, including allergies not listed above. Use English words. If a label is in another language and we can't compare it, we'll say Caution."
       >
         <form onSubmit={submitAvoid} className="flex gap-2">
           <label className="sr-only" htmlFor="avoid-input">
@@ -233,6 +276,9 @@ function ProfileScreen() {
               </li>
             ))}
           </ul>
+        )}
+        {alsoFinds.length > 0 && (
+          <p className="mt-3 text-sm text-ink-muted">Also finds: {alsoFinds.join(', ')}</p>
         )}
       </SectionCard>
 

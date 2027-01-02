@@ -2,9 +2,9 @@ import { useMemo, useState } from 'react'
 import { createFileRoute, Link } from '@tanstack/react-router'
 import { Search, ScanLine } from 'lucide-react'
 import { findProduct, gradeBand, MOCK_SCANS } from '../lib/mock-catalog'
-import { deriveVerdict, useDietaryProfileStore, type Verdict } from '../stores/dietary-profile'
+import type { Verdict } from '../stores/dietary-profile'
 import { useAuth } from '../hooks/useAuth'
-import { useScanHistory } from '../hooks/useScanHistory'
+import { useCurrentVerdict, useScanHistory } from '../hooks/useScanHistory'
 import { VerdictChip } from '../components/VerdictBanner'
 
 export const Route = createFileRoute('/history')({
@@ -19,7 +19,7 @@ interface HistoryEntry {
   brand: string
   scannedAt: Date
   score: number | null
-  verdict: Verdict | null
+  verdict: Verdict
 }
 
 function dayLabel(date: Date): string {
@@ -42,10 +42,7 @@ function HistoryScreen() {
     isError: historyFailed,
     refetch: refetchHistory,
   } = useScanHistory(session?.user.id)
-  const allergies = useDietaryProfileStore((s) => s.allergies)
-  const intolerances = useDietaryProfileStore((s) => s.intolerances)
-  const dietPatterns = useDietaryProfileStore((s) => s.dietPatterns)
-  const customAvoid = useDietaryProfileStore((s) => s.customAvoid)
+  const currentVerdict = useCurrentVerdict()
   const signedIn = Boolean(session)
 
   const entries = useMemo<HistoryEntry[]>(() => {
@@ -53,14 +50,13 @@ function HistoryScreen() {
       return (realScans ?? []).map((scan) => ({
         key: scan.id,
         barcode: scan.barcode,
-        name: scan.productName ?? `Barcode ${scan.barcode}`,
-        brand: scan.brand ?? '',
+        name: scan.product?.name ?? `Barcode ${scan.barcode}`,
+        brand: scan.product?.brand ?? '',
         scannedAt: scan.scannedAt,
         score: scan.score,
-        verdict: scan.verdict,
+        verdict: currentVerdict(scan.product),
       }))
     }
-    const profile = { allergies, intolerances, dietPatterns, customAvoid }
     return MOCK_SCANS.flatMap((scan) => {
       const product = findProduct(scan.barcode)
       if (!product) return []
@@ -72,11 +68,11 @@ function HistoryScreen() {
           brand: product.brand,
           scannedAt: scan.scannedAt,
           score: product.score,
-          verdict: deriveVerdict(product, profile).verdict,
+          verdict: currentVerdict(product),
         },
       ]
     })
-  }, [signedIn, realScans, allergies, intolerances, dietPatterns, customAvoid])
+  }, [signedIn, realScans, currentVerdict])
 
   const groups = useMemo(() => {
     const needle = query.trim().toLowerCase()
@@ -105,7 +101,7 @@ function HistoryScreen() {
         <h1 className="text-2xl font-bold text-ink">History</h1>
         <p className="mt-0.5 text-sm text-ink-muted">
           {signedIn
-            ? 'Your scans, synced to your account.'
+            ? 'Your scans, checked against your profile as it is now.'
             : 'Sample scans — sign in to sync your real history.'}
         </p>
       </header>
@@ -213,7 +209,7 @@ function HistoryScreen() {
                           </span>
                         </span>
                       )}
-                      {entry.verdict && <VerdictChip verdict={entry.verdict} />}
+                      <VerdictChip verdict={entry.verdict} />
                     </span>
                   </Link>
                 </li>

@@ -10,13 +10,16 @@ import {
 } from '@tanstack/react-router'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { HomeScreen } from './HomeScreen'
+import { useProfileSyncStore } from '../lib/profile-sync'
 import { useConsentStore } from '../stores/consent'
+import { useDietaryProfileStore } from '../stores/dietary-profile'
 
 const mocks = vi.hoisted(() => ({
   getSession: vi.fn(),
   onAuthStateChange: vi.fn(),
   signOut: vi.fn(),
   limit: vi.fn(),
+  products: vi.fn(),
 }))
 
 vi.mock('../lib/supabase', () => ({
@@ -31,11 +34,28 @@ vi.mock('../lib/supabase', () => ({
         eq: () => ({
           order: () => ({ limit: mocks.limit }),
         }),
+        in: mocks.products,
       }),
     }),
   },
   isSupabaseConfigured: true,
 }))
+
+const SNICKERS = {
+  id: 'p-1',
+  barcode: '5000159407236',
+  name: 'Snickers',
+  brand: 'Mars',
+  categories: [],
+  ingredients_raw: 'Sugar, glucose syrup, peanuts, skimmed milk powder',
+  nutriments: {},
+  nova_group: null,
+  allergen_tags: ['en:milk', 'en:peanuts'],
+  off_last_fetched_at: null,
+  data_source: 'openfoodfacts',
+  created_at: '2026-01-01',
+  updated_at: '2026-01-01',
+}
 
 function renderHome() {
   const rootRoute = createRootRoute()
@@ -71,11 +91,14 @@ describe('HomeScreen', () => {
     vi.clearAllMocks()
     window.localStorage.clear()
     useConsentStore.setState({ analyticsConsent: 'unset' })
+    useDietaryProfileStore.getState().reset()
+    useProfileSyncStore.setState({ status: 'signed-out', userId: null, confirmedFor: null })
     mocks.getSession.mockResolvedValue({ data: { session: null } })
     mocks.onAuthStateChange.mockReturnValue({
       data: { subscription: { unsubscribe: vi.fn() } },
     })
     mocks.limit.mockResolvedValue({ data: [], error: null })
+    mocks.products.mockResolvedValue({ data: [], error: null })
   })
 
   it('shows the signed-out welcome state with a sign-in link', async () => {
@@ -119,11 +142,11 @@ describe('HomeScreen', () => {
           scanned_at: new Date().toISOString(),
           verdict: 'caution',
           score: 31,
-          products: { name: 'Snickers', brand: 'Mars' },
         },
       ],
       error: null,
     })
+    mocks.products.mockResolvedValue({ data: [SNICKERS], error: null })
     renderHome()
 
     expect(await screen.findByText('Snickers')).toBeInTheDocument()
@@ -158,5 +181,64 @@ describe('HomeScreen', () => {
       screen.queryByRole('region', { name: /analytics consent/i }),
     ).not.toBeInTheDocument()
     expect(useConsentStore.getState().analyticsConsent).toBe('denied')
+  })
+
+  describe('past scans are checked again', () => {
+    beforeEach(() => {
+      mocks.getSession.mockResolvedValue({
+        data: { session: { user: { id: 'user-1', email: 'buddy@example.com' } } },
+      })
+      useProfileSyncStore.setState({ status: 'saved', userId: 'user-1', confirmedFor: 'user-1' })
+      // Saved as Safe, before the milk allergy was added.
+      mocks.limit.mockResolvedValue({
+        data: [
+          { id: 's-1', barcode: SNICKERS.barcode, scanned_at: new Date().toISOString(), verdict: 'safe', score: 31 },
+        ],
+        error: null,
+      })
+      mocks.products.mockResolvedValue({ data: [SNICKERS], error: null })
+    })
+
+    it('an old Safe becomes Avoid once the allergy is added', async () => {
+      useDietaryProfileStore.setState({ allergies: [{ tag: 'en:milk', severity: 'moderate' }] })
+      renderHome()
+      await screen.findByText('Snickers')
+      expect(screen.getByText('Avoid')).toBeInTheDocument()
+      expect(screen.queryByText(/^safe/i)).not.toBeInTheDocument()
+    })
+
+    it('an old Safe is "Not checked" when there are no allergies or no product', async () => {
+      mocks.products.mockResolvedValue({ data: [], error: null })
+      useDietaryProfileStore.setState({ allergies: [{ tag: 'en:milk', severity: 'moderate' }] })
+      renderHome()
+      expect(await screen.findByText('Barcode 5000159407236')).toBeInTheDocument()
+      expect(screen.getByText('Not checked')).toBeInTheDocument()
+    })
+  })
+
+  describe('asking about allergies', () => {
+    const question = /do you have any food allergies/i
+
+    it('asks before the first scan, and nothing on screen says Safe', async () => {
+      renderHome()
+      expect(await screen.findByRole('heading', { name: question })).toBeInTheDocument()
+      expect(screen.getByRole('link', { name: 'Add my allergies' })).toHaveAttribute('href', '/profile')
+      expect(screen.queryByText(/^safe/i)).not.toBeInTheDocument()
+    })
+
+    it('goes away after "I have none"', async () => {
+      const user = userEvent.setup()
+      renderHome()
+      await user.click(await screen.findByRole('button', { name: 'I have none' }))
+      expect(screen.queryByRole('heading', { name: question })).not.toBeInTheDocument()
+      expect(useDietaryProfileStore.getState().noAllergies).toBe(true)
+    })
+
+    it('does not ask while the saved profile is unknown', async () => {
+      useDietaryProfileStore.setState({ hydration: 'failed' })
+      renderHome()
+      expect(await screen.findByRole('link', { name: /scan a product/i })).toBeInTheDocument()
+      expect(screen.queryByRole('heading', { name: question })).not.toBeInTheDocument()
+    })
   })
 })

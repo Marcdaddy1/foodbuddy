@@ -339,6 +339,13 @@ function normalizeNova(value: number | null): 1 | 2 | 3 | 4 | null {
   return value === 1 || value === 2 || value === 3 || value === 4 ? value : null
 }
 
+/** OFF dates are seconds since 1970. */
+function isoFromSeconds(seconds: number | null): string | null {
+  if (!seconds || seconds <= 0) return null
+  const date = new Date(seconds * 1000)
+  return Number.isNaN(date.getTime()) ? null : date.toISOString()
+}
+
 const ALLERGEN_TAG_RE = /^[a-z]{2,3}:/
 
 function cleanTagList(tags: string[]): string[] {
@@ -383,6 +390,7 @@ export function normalizeOffProduct(
     tracesTags: cleanTagList(
       product.traces_tags.length > 0 ? product.traces_tags : tracesFromText(ingredientsRaw),
     ),
+    recordUpdatedAt: isoFromSeconds(product.last_modified_t),
     fetchedAt,
     source: 'off',
     stale: false,
@@ -401,7 +409,8 @@ export type ProductRow = Tables<'products'>
  *
  * The products table has no additive/traces columns, so the cache-product
  * edge function stashes them inside the nutriments jsonb under reserved
- * "_additives_tags" / "_traces_tags" keys. Rows written before that (e.g. the
+ * "_additives_tags" / "_traces_tags" keys, and the record date under
+ * "_last_modified_t". Rows written before that (e.g. the
  * seed rows) fall back to best-effort extraction from ingredients_raw.
  */
 export function normalizedFromProductRow(row: ProductRow, stale: boolean): NormalizedProduct {
@@ -432,6 +441,7 @@ export function normalizedFromProductRow(row: ProductRow, stale: boolean): Norma
     additiveTags: cleanTagList(stashedAdditives ?? additiveTagsFromText(row.ingredients_raw)),
     allergenTags: cleanTagList(row.allergen_tags),
     tracesTags: cleanTagList(stashedTraces ?? tracesFromText(row.ingredients_raw)),
+    recordUpdatedAt: isoFromSeconds(num(nutrimentsObj, '_last_modified_t')),
     fetchedAt: row.off_last_fetched_at ?? row.updated_at,
     source: 'supabase-cache',
     stale,
