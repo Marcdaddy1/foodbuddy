@@ -53,6 +53,8 @@ export interface NormalizedProduct {
   allergenTags: string[]
   /** "May contain traces of…" allergen tags. */
   tracesTags: string[]
+  /** When Open Food Facts last changed the record, null when we do not know. */
+  recordUpdatedAt: string | null
   /** ISO timestamp of when this data was fetched from OFF (or cached). */
   fetchedAt: string
   source: ProductSource

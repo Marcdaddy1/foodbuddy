@@ -1,6 +1,7 @@
 import { createRootRoute, Outlet, useRouterState } from '@tanstack/react-router'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import * as Sentry from '@sentry/react'
+import { Announcer } from '../components/Announcer'
 import { TabBar } from '../components/TabBar'
 
 const queryClient = new QueryClient({
@@ -8,6 +9,10 @@ const queryClient = new QueryClient({
     queries: {
       retry: 1,
       staleTime: 30_000,
+      // By default a query waits silently for a connection, so losing signal
+      // left the loading screen up forever. Run anyway, fail, and say so.
+      networkMode: 'always',
+      refetchOnReconnect: true,
     },
   },
 })
@@ -42,6 +47,7 @@ function RootLayout() {
   return (
     <Sentry.ErrorBoundary fallback={<CrashFallback />}>
       <QueryClientProvider client={queryClient}>
+        <Announcer />
         <div className="flex min-h-svh flex-col bg-surface-muted">
           <main className="flex-1">
             <Outlet />

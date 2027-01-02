@@ -5,24 +5,27 @@
  * dietary profile. Never log rows or send them to analytics; failures are
  * ignored silently by design.
  */
+import { useCallback } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { normalizedFromProductRow, type NormalizedProduct } from '../lib/off'
+import { useProfileWarning } from '../lib/profile-sync'
 import { supabase } from '../lib/supabase'
-import type { Verdict } from '../stores/dietary-profile'
+import {
+  deriveVerdict,
+  useVerdictProfile,
+  verdictWhenInDoubt,
+  type CheckedVerdict,
+  type Verdict,
+  type VerdictProduct,
+} from '../stores/dietary-profile'
 
 export interface ScanHistoryEntry {
   id: string
   barcode: string
   scannedAt: Date
-  verdict: Verdict | null
   score: number | null
-  productName: string | null
-  brand: string | null
-}
-
-const VERDICTS: ReadonlyArray<Verdict> = ['safe', 'caution', 'avoid']
-
-function asVerdict(value: string | null): Verdict | null {
-  return VERDICTS.includes(value as Verdict) ? (value as Verdict) : null
+  /** Our copy of the product, null when we never saved one. */
+  product: NormalizedProduct | null
 }
 
 export const SCAN_HISTORY_QUERY_KEY = ['scan-history'] as const
@@ -31,20 +34,47 @@ async function fetchScanHistory(userId: string, limit: number): Promise<ScanHist
   if (!supabase) return []
   const { data, error } = await supabase
     .from('scan_history')
-    .select('id, barcode, scanned_at, verdict, score, products(name, brand)')
+    .select('id, barcode, scanned_at, score')
     .eq('user_id', userId)
     .order('scanned_at', { ascending: false })
     .limit(limit)
   if (error) throw new Error(error.message)
-  return (data ?? []).map((row) => ({
-    id: row.id,
-    barcode: row.barcode,
-    scannedAt: new Date(row.scanned_at),
-    verdict: asVerdict(row.verdict),
-    score: row.score,
-    productName: row.products?.name ?? null,
-    brand: row.products?.brand ?? null,
+  const scans = data ?? []
+  if (scans.length === 0) return []
+
+  // Looked up by barcode: a first scan is recorded before our copy exists, so
+  // its product_id is empty.
+  const { data: rows, error: productsError } = await supabase
+    .from('products')
+    .select('*')
+    .in('barcode', [...new Set(scans.map((scan) => scan.barcode))])
+  if (productsError) throw new Error(productsError.message)
+  const products = new Map((rows ?? []).map((row) => [row.barcode, normalizedFromProductRow(row, false)]))
+
+  return scans.map((scan) => ({
+    id: scan.id,
+    barcode: scan.barcode,
+    scannedAt: new Date(scan.scanned_at),
+    score: scan.score,
+    product: products.get(scan.barcode) ?? null,
   }))
+}
+
+/**
+ * The verdict a past scan gets TODAY. The one saved at scan time is never shown:
+ * add an allergy and last week's "Safe" would still say Safe.
+ */
+export function useCurrentVerdict(): (product: VerdictProduct | null) => Verdict {
+  const profile = useVerdictProfile()
+  const inDoubt = useProfileWarning() !== null
+  return useCallback(
+    (product) => {
+      if (!product) return 'unchecked'
+      const result = deriveVerdict(product, profile)
+      return (inDoubt ? verdictWhenInDoubt(result) : result).verdict
+    },
+    [profile, inDoubt],
+  )
 }
 
 /** Real scan history for the signed-in user. Disabled while signed out. */
@@ -61,8 +91,8 @@ export interface RecordScanInput {
   userId: string
   barcode: string
   productId: string | null
-  /** null when the dietary profile could not be confirmed. */
-  verdict: Verdict | null
+  /** null when no allergies are set, or the profile could not be confirmed. */
+  verdict: CheckedVerdict | null
   score: number
   ruleVersion: string
 }

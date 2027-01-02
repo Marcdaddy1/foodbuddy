@@ -83,14 +83,31 @@ function cacheProductNonBlocking(barcode: string, raw: unknown): void {
  */
 const LOOKUP_TIMEOUT_MS = 8_000
 
+/** Our own copy is a shortcut. On a weak signal, stop waiting and ask OFF. */
+const CACHE_TIMEOUT_MS = 2_500
+
+/** The result, or null if it is not there within `ms`. `promise` never rejects. */
+async function within<T>(ms: number, promise: Promise<T | null>): Promise<T | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const deadline = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), ms)
+  })
+  try {
+    return await Promise.race([promise, deadline])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 export async function lookupProduct(
   barcode: string,
   signal?: AbortSignal,
 ): Promise<NormalizedProduct> {
   if (!isValidBarcode(barcode)) throw new ProductNotFoundError(barcode)
 
-  // (a) fresh Supabase cache
-  const cached = await readCachedRow(barcode)
+  // (a) fresh Supabase cache, if it answers in time
+  const cacheRead = readCachedRow(barcode)
+  const cached = await within(CACHE_TIMEOUT_MS, cacheRead)
   if (cached && isCacheFresh(cached, Date.now())) {
     return normalizedFromProductRow(cached, false)
   }
@@ -106,8 +123,9 @@ export async function lookupProduct(
     cacheProductNonBlocking(barcode, raw)
     return product
   } catch (err) {
-    // (c) stale cache fallback when OFF is down/unreachable
-    if (cached) return normalizedFromProductRow(cached, true)
+    // (c) any cached row when OFF is down/unreachable, even one that came late
+    const fallback = cached ?? (await within(0, cacheRead))
+    if (fallback) return normalizedFromProductRow(fallback, true)
     if (err instanceof OffNotFoundError) throw new ProductNotFoundError(barcode)
     throw err
   }
@@ -120,6 +138,9 @@ export function useProductLookup(barcode: string): UseQueryResult<NormalizedProd
     // The OFF client already does its own single backoff retry — never
     // retry-storm OFF from the query layer, and never retry a not-found.
     retry: false,
+    // Without this the query pauses while offline and never reports an error.
+    networkMode: 'always',
+    refetchOnReconnect: true,
     staleTime: 5 * 60 * 1000,
     gcTime: 24 * 60 * 60 * 1000,
   })

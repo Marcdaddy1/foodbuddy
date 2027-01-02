@@ -513,7 +513,7 @@ function readText(text: string): TextReading {
 
 const wordSet = (words: string) => new Set(words.split(/\s+/).filter(Boolean))
 
-const PLANT_WORDS = wordSet(`
+export const PLANT_WORDS = wordSet(`
   water salt sugar sugars vinegar yeast bicarbonate carbonate carbonates vegetable vegetables veg fruit fruits
   herb herbs spice spices plant mineral minerals
   wheat oat oats barley rye maize corn sweetcorn cornflour rice quinoa millet spelt malt semolina gluten bran
@@ -542,7 +542,7 @@ const PLANT_WORDS = wordSet(`
   curcumin anthocyanins carotenes beta-carotene annatto lutein lycopene chlorophyll spirulina
 `)
 
-const NEUTRAL_WORDS = wordSet(`
+export const NEUTRAL_WORDS = wordSet(`
   and or of from with in the a to for contains containing ingredients including
   organic fortified wholemeal wholegrain whole white brown black red green yellow purple golden dark light
   fresh frozen dried dehydrated freeze roasted toasted smoked fried cooked pickled sliced diced chopped

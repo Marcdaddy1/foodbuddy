@@ -19,7 +19,16 @@ import type { NutrimentsPer100 } from '../lib/scoring'
 import { useProductLookup, ProductNotFoundError } from '../hooks/useProductLookup'
 import { recordScan, useInvalidateScanHistory } from '../hooks/useScanHistory'
 import { useAuth } from '../hooks/useAuth'
-import { deriveVerdict, useDietaryProfileStore } from '../stores/dietary-profile'
+import {
+  deriveVerdict,
+  hasAnsweredAllergies,
+  useVerdictProfile,
+  verdictSentence,
+  verdictWhenInDoubt,
+  type Verdict,
+} from '../stores/dietary-profile'
+import { useAnnounce } from '../hooks/useAnnounce'
+import { AllergySetupActions } from './AllergySetup'
 import { useProfileSyncStore, useProfileWarning } from '../lib/profile-sync'
 import { ProfileWarningBanner } from './ProfileWarningBanner'
 import { VerdictBanner } from './VerdictBanner'
@@ -163,14 +172,30 @@ function BackHeader({ title, subtitle }: { title?: string; subtitle?: string }) 
   )
 }
 
+/** Lets a screen announce after its early returns. */
+function Announce({ message }: { message: string }) {
+  useAnnounce(message)
+  return null
+}
+
+/** When to admit that a lookup is taking a while. */
+const SLOW_LOOKUP_MS = 4_000
+
 /** Layout-reserving skeleton — same block order/heights as the loaded screen. */
 function LoadingSkeleton() {
+  const [slow, setSlow] = useState(false)
+  useEffect(() => {
+    const timer = setTimeout(() => setSlow(true), SLOW_LOOKUP_MS)
+    return () => clearTimeout(timer)
+  }, [])
+  const message = slow
+    ? 'Still looking. Your signal may be weak. If you can\u2019t wait, read the label.'
+    : 'Looking up this product…'
+  useAnnounce(message)
   return (
     <ScreenShell>
       <BackHeader />
-      <p aria-live="polite" className="sr-only">
-        Looking up product…
-      </p>
+      <p className="min-h-10 text-sm text-ink-muted">{message}</p>
       <div aria-hidden="true" className="h-[92px] animate-pulse rounded-2xl bg-ink/10" />
       <div aria-hidden="true" className="h-[164px] animate-pulse rounded-2xl bg-surface shadow-[0_8px_32px_rgba(23,29,20,0.08)]" />
       <div aria-hidden="true" className="h-[180px] animate-pulse rounded-2xl bg-surface shadow-[0_8px_32px_rgba(23,29,20,0.08)]" />
@@ -181,6 +206,7 @@ function LoadingSkeleton() {
 }
 
 function NotFoundState({ barcode }: { barcode: string }) {
+  useAnnounce("We don't know this product yet, so we haven't checked it.")
   return (
     <div className="mx-auto flex w-full max-w-md flex-col items-center gap-4 px-4 pb-[calc(96px+env(safe-area-inset-bottom))] pt-[calc(24px+env(safe-area-inset-top))] text-center">
       <PackageSearch aria-hidden="true" size={48} strokeWidth={2} className="mt-12 text-ink-muted" />
@@ -209,14 +235,29 @@ function NotFoundState({ barcode }: { barcode: string }) {
 }
 
 function ErrorState({ barcode, onRetry }: { barcode: string; onRetry: () => void }) {
+  const offline = typeof navigator !== 'undefined' && navigator.onLine === false
+  const title = offline ? "You're offline" : "Couldn't look up this product"
+  useAnnounce(`${title}. We haven't checked it. Read the label.`)
   return (
     <div className="mx-auto flex w-full max-w-md flex-col items-center gap-4 px-4 pb-[calc(96px+env(safe-area-inset-bottom))] pt-[calc(24px+env(safe-area-inset-top))] text-center">
       <CloudOff aria-hidden="true" size={48} strokeWidth={2} className="mt-12 text-ink-muted" />
-      <h1 className="text-xl font-bold text-ink">Couldn't look up this product</h1>
+      <h1 className="text-xl font-bold text-ink">{title}</h1>
       <p className="text-sm text-ink-muted">
-        We couldn't reach Open Food Facts for barcode{' '}
-        <span className="font-semibold tabular-nums">{barcode}</span>. Check your connection and
-        try again.
+        {offline ? (
+          <>
+            We need a connection to look up barcode{' '}
+            <span className="font-semibold tabular-nums">{barcode}</span>.
+          </>
+        ) : (
+          <>
+            We couldn't reach Open Food Facts for barcode{' '}
+            <span className="font-semibold tabular-nums">{barcode}</span>. Check your connection and
+            try again.
+          </>
+        )}
+      </p>
+      <p className="text-sm font-semibold text-ink">
+        We haven't checked this product. Read the label before you eat it.
       </p>
       <button
         type="button"
@@ -248,6 +289,21 @@ function formatFetchedAt(iso: string): string {
     : date.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })
 }
 
+const YEAR_MS = 365 * 24 * 60 * 60 * 1000
+
+/** True when Open Food Facts last changed the record over a year ago. */
+function isOldRecord(iso: string | null): boolean {
+  return iso !== null && Date.now() - Date.parse(iso) > YEAR_MS
+}
+
+/** The label reminder that sits inside the banner, where it will be read. */
+function labelCaveat(verdict: Verdict, recordUpdatedAt: string | null): string | undefined {
+  if (verdict === 'avoid') return undefined
+  return recordUpdatedAt && isOldRecord(recordUpdatedAt)
+    ? `This record was last updated on ${formatFetchedAt(recordUpdatedAt)}, so the recipe may have changed. Always check the label.`
+    : 'Recipes change. Always check the label.'
+}
+
 /**
  * Product verdict screen — the hero screen of the app. Rendered by
  * /product/$barcode; kept as a plain component so it can be render-tested
@@ -257,10 +313,7 @@ function formatFetchedAt(iso: string): string {
 export function ProductVerdictScreen({ barcode }: { barcode: string }) {
   const { data: product, error, isPending, refetch } = useProductLookup(barcode)
   const { session } = useAuth()
-  const allergies = useDietaryProfileStore((s) => s.allergies)
-  const intolerances = useDietaryProfileStore((s) => s.intolerances)
-  const dietPatterns = useDietaryProfileStore((s) => s.dietPatterns)
-  const customAvoid = useDietaryProfileStore((s) => s.customAvoid)
+  const profile = useVerdictProfile()
   const warning = useProfileWarning()
   const syncUserId = useProfileSyncStore((s) => s.userId)
   const [selected, setSelected] = useState<NormalizedIngredient | null>(null)
@@ -270,13 +323,7 @@ export function ProductVerdictScreen({ barcode }: { barcode: string }) {
     () => (product ? scoreProduct(normalizedToScoringInput(product)) : null),
     [product],
   )
-  const verdict = useMemo(
-    () =>
-      product
-        ? deriveVerdict(product, { allergies, intolerances, dietPatterns, customAvoid })
-        : null,
-    [product, allergies, intolerances, dietPatterns, customAvoid],
-  )
+  const verdict = useMemo(() => (product ? deriveVerdict(product, profile) : null), [product, profile])
 
   // Persist one scan_history row per product view while signed in.
   // Failures are ignored silently — history must never break the verdict.
@@ -293,7 +340,7 @@ export function ProductVerdictScreen({ barcode }: { barcode: string }) {
       barcode: product.barcode,
       productId: product.supabaseProductId,
       // History is a safety record: never store a verdict we do not stand by.
-      verdict: warning ? null : verdict.verdict,
+      verdict: warning || verdict.verdict === 'unchecked' ? null : verdict.verdict,
       score: score.score,
       ruleVersion: score.ruleVersion,
     }).then((ok) => {
@@ -311,15 +358,12 @@ export function ProductVerdictScreen({ barcode }: { barcode: string }) {
   const rows = nutrientDisplayRows(product.nutriments)
   const scoreResult = score as NonNullable<typeof score>
   const verdictResult = verdict as NonNullable<typeof verdict>
-  // Unknown allergies are never "Safe" (CLAUDE.md hard rule #2). A Caution or
-  // Avoid from what we do know still stands.
-  const shownVerdict =
-    warning && verdictResult.verdict === 'safe'
-      ? { verdict: 'caution' as const, rule: 'We could not check this against your allergies' }
-      : verdictResult
+  const shownVerdict = warning ? verdictWhenInDoubt(verdictResult) : verdictResult
+  const askForAllergies = shownVerdict.verdict === 'unchecked' && !hasAnsweredAllergies(profile)
 
   return (
     <ScreenShell>
+      <Announce message={`${product.name}. ${verdictSentence(shownVerdict)}`} />
       <BackHeader title={product.name} subtitle={product.brand || ' '} />
 
       {product.stale && (
@@ -337,7 +381,12 @@ export function ProductVerdictScreen({ barcode }: { barcode: string }) {
 
       {warning && <ProfileWarningBanner warning={warning} />}
 
-      <VerdictBanner verdict={shownVerdict.verdict} rule={shownVerdict.rule} />
+      <VerdictBanner
+        result={shownVerdict}
+        caveat={labelCaveat(shownVerdict.verdict, product.recordUpdatedAt)}
+      >
+        {askForAllergies && <AllergySetupActions />}
+      </VerdictBanner>
 
       <section className="flex items-center gap-4 rounded-2xl bg-surface p-4 shadow-[0_8px_32px_rgba(23,29,20,0.08)]">
         <ScoreRing score={scoreResult.score} />
@@ -446,10 +495,11 @@ export function ProductVerdictScreen({ barcode }: { barcode: string }) {
       <p className="flex items-start gap-2 px-1 text-xs text-ink-muted">
         <Database aria-hidden="true" size={14} strokeWidth={2} className="mt-0.5 shrink-0" />
         <span>
-          Product data from Open Food Facts (ODbL). Last updated{' '}
-          {formatFetchedAt(product.fetchedAt)}
-          {product.source === 'supabase-cache' ? ' (served from our cache)' : ''}. Recipes change —
-          data may lag the shelf.
+          Product data from Open Food Facts (ODbL).{' '}
+          {product.recordUpdatedAt
+            ? `They last changed this record on ${formatFetchedAt(product.recordUpdatedAt)}.`
+            : `We don't know when they last changed this record. We copied it on ${formatFetchedAt(product.fetchedAt)}.`}{' '}
+          The recipe on the shelf may be newer.
         </span>
       </p>
 

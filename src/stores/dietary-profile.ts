@@ -5,18 +5,19 @@
  * health data. It must NEVER be sent to Sentry, PostHog, logs, or any
  * telemetry payload.
  *
- * VERDICT LOGIC IS PLACEHOLDER UI LOGIC. The real verdict engine (full OFF
- * taxonomy resolution, cross-contamination rules, severity weighting) lands
- * in Phase 2. What must already hold — and is unit-tested — is the
- * conservative-failure rule from CLAUDE.md hard rule #2:
- * unknown/unparseable ingredient + a declared allergy => Caution, never Safe.
+ * What must always hold, and is unit-tested:
+ *   - unknown or unparseable ingredient + anything to avoid => Caution, never
+ *     Safe (CLAUDE.md hard rule #2)
+ *   - no allergies set => "not checked", never Safe
  */
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
+import { useShallow } from 'zustand/react/shallow'
 import { canonicalAllergen, canonicalAllergenSet } from '../lib/allergens'
 import { allergensNamedIn, allergensOftenIn, tracesNamedIn } from '../lib/allergen-scan'
+import { matchAvoided, unmatchable } from '../lib/avoid-list'
 import { checkDiet, type DietProduct } from '../lib/diet'
-import { toWords, withoutTraces } from '../lib/label-text'
+import { toWords } from '../lib/label-text'
 
 /* ---------------------------------------------------------------------------
  * Option catalogs (EU "14 major allergens" + common patterns)
@@ -88,19 +89,34 @@ export interface AllergyEntry {
  * Verdict derivation — pure function, unit-tested
  * ------------------------------------------------------------------------- */
 
-export type Verdict = 'safe' | 'caution' | 'avoid'
+/** What a check can conclude. */
+export type CheckedVerdict = 'safe' | 'caution' | 'avoid'
+/** 'unchecked' = no allergies set, so there is nothing to conclude. Never saved. */
+export type Verdict = CheckedVerdict | 'unchecked'
 
 export interface VerdictInput {
   allergies: AllergyEntry[]
   intolerances: string[]
   dietPatterns: string[]
   customAvoid: string[]
+  /** The user said they have no allergies. Kept on this phone only. */
+  noAllergies?: boolean
+}
+
+export interface VerdictReason {
+  verdict: 'caution' | 'avoid'
+  /** e.g. "Contains milk — your allergy". */
+  text: string
+  /** Where it came from, when the ingredients on screen do not show it. */
+  note?: string
 }
 
 export interface VerdictResult {
   verdict: Verdict
-  /** Human-readable triggering rule, e.g. "Contains Milk — your allergy". */
+  /** The main reason in one line. */
   rule: string
+  /** Every reason, worst first. Empty for Safe and Unchecked. */
+  reasons: VerdictReason[]
 }
 
 /**
@@ -118,8 +134,6 @@ function resolveAllergens(tags: readonly string[]) {
   return { resolved, unresolved: stillUnknown }
 }
 
-const WORSE: Record<Verdict, number> = { safe: 0, caution: 1, avoid: 2 }
-
 /**
  * Structural product input for verdict derivation. Both MockProduct
  * (mock-catalog) and NormalizedProduct (src/lib/off) satisfy this shape —
@@ -134,30 +148,73 @@ export interface VerdictProduct extends DietProduct {
   tracesTags?: ReadonlyArray<string>
 }
 
+/** True once the user has told us what to check for, even if that is "nothing". */
+export function hasAnsweredAllergies(profile: VerdictInput): boolean {
+  return (
+    profile.noAllergies === true ||
+    profile.allergies.length > 0 ||
+    profile.intolerances.length > 0 ||
+    profile.customAvoid.length > 0
+  )
+}
+
 /**
- * Derive a Safe / Caution / Avoid verdict for a product against a profile.
+ * What to say when nothing was found. "Safe" is a claim that we checked, so it
+ * is only made when there was something to check against.
+ */
+function nothingFound(profile: VerdictInput): VerdictResult {
+  const diets = DIET_PATTERN_OPTIONS.filter((o) => profile.dietPatterns.includes(o.id)).map((o) =>
+    o.label.toLowerCase(),
+  )
+  if (!hasAnsweredAllergies(profile)) {
+    return {
+      verdict: 'unchecked',
+      rule:
+        diets.length > 0
+          ? `It fits your ${diets.join(' and ')} diet, but no allergies are set, so we haven't checked for any.`
+          : "No allergies are set, so we haven't checked this for you.",
+      reasons: [],
+    }
+  }
+  const nothingToCheck =
+    profile.allergies.length + profile.intolerances.length + profile.customAvoid.length + diets.length === 0
+  if (nothingToCheck) {
+    return {
+      verdict: 'unchecked',
+      rule: 'You told us you have no allergies, so there was nothing to check.',
+      reasons: [],
+    }
+  }
+  return { verdict: 'safe', rule: 'No conflicts with your dietary profile', reasons: [] }
+}
+
+/** Order of reasons that share a verdict. Allergies rank by severity. */
+const RANK = { diet: 1, unsure: 2, intolerance: 3, avoidList: 4, mild: 5, moderate: 6, severe: 7 } as const
+
+interface Finding extends VerdictReason {
+  rank: number
+}
+
+/**
+ * Derive a verdict for a product against a profile.
  *
  * Pure and deterministic — no AI, no I/O (CLAUDE.md hard rule #1).
- * PLACEHOLDER: the real Phase-2 engine adds taxonomy-tree resolution and a
- * full allergen test matrix; this covers the UI-phase rules only:
- *   1. Declared allergen present (product-level tag OR ingredient-level tag)
- *      -> Avoid (with triggering rule)
- *   2. "May contain" / traces of a declared allergen -> Caution
- *   3. Unknown ingredient + any declared allergy -> Caution (fail conservative,
- *      never Safe — CLAUDE.md hard rule #2)
- *   4. Custom avoid-list ingredient match   -> Avoid
- *   5. Intolerance tag match                -> Caution
- *   6. Diet-pattern conflict, or not enough data to check the diet -> Caution
- *   7. Otherwise                            -> Safe
+ *   1. Declared allergen in the product            -> Avoid
+ *   2. "May contain" a declared allergen           -> Caution, or Avoid if asked
+ *   3. Intolerance match or trace                  -> Caution
+ *   4. Anything we could not check                 -> Caution (hard rule #2)
+ *   5. Avoid-list match                            -> Avoid, trace -> Caution
+ *   6. Diet conflict, or not enough data to check  -> Caution
+ *   7. Nothing found                               -> Safe
+ *   8. Nothing found and no allergies ever set     -> Unchecked, never Safe
+ *
+ * Every match is kept in `reasons`, worst first: someone with two allergies
+ * needs to hear about both.
  */
 export function deriveVerdict(product: VerdictProduct, profile: VerdictInput): VerdictResult {
-  let result: VerdictResult = {
-    verdict: 'safe',
-    rule: 'No conflicts with your dietary profile',
-  }
-
-  const consider = (verdict: Verdict, rule: string) => {
-    if (WORSE[verdict] > WORSE[result.verdict]) result = { verdict, rule }
+  const findings: Finding[] = []
+  const add = (rank: number, verdict: VerdictReason['verdict'], text: string, note?: string) => {
+    findings.push({ rank, verdict, text, ...(note ? { note } : {}) })
   }
 
   // Every allergen comparison goes through canonical resolution. Raw tag
@@ -178,18 +235,26 @@ export function deriveVerdict(product: VerdictProduct, profile: VerdictInput): V
     ...tracesNamedIn(product.ingredientsRaw),
   ])
 
+  const inIngredients = (tag: string): boolean => {
+    const canonical = canonicalAllergen(tag)
+    return canonical
+      ? fromIngredients.resolved.has(canonical) || fromLabel.has(canonical)
+      : false
+  }
   const containsAllergen = (tag: string): boolean => {
     const canonical = canonicalAllergen(tag)
-    if (!canonical) return false
-    return (
-      declared.resolved.has(canonical) ||
-      fromIngredients.resolved.has(canonical) ||
-      fromLabel.has(canonical)
-    )
+    return canonical ? declared.resolved.has(canonical) || inIngredients(tag) : false
   }
   const tracesAllergen = (tag: string): boolean => {
     const canonical = canonicalAllergen(tag)
     return canonical ? traces.resolved.has(canonical) : false
+  }
+  /** Says where a match came from when the user cannot see it in the list. */
+  const recordNote = (tag: string): string | undefined => {
+    if (inIngredients(tag)) return undefined
+    return ingredients.length > 0
+      ? "Listed as an allergen in the product's record, but we can't see it in the ingredients. Check the label."
+      : "Listed as an allergen in the product's record. We have no ingredient list to compare it with."
   }
 
   // Any allergen-ish tag we could not resolve, anywhere on the product.
@@ -200,52 +265,53 @@ export function deriveVerdict(product: VerdictProduct, profile: VerdictInput): V
   ]
 
   // 1 + 2: declared allergies
-  for (const allergy of profile.allergies) {
-    const label = allergenLabel(allergy.tag)
-    if (containsAllergen(allergy.tag)) {
-      consider('avoid', `Contains ${label.toLowerCase()} — your allergy`)
-    } else if (tracesAllergen(allergy.tag)) {
-      // A severe allergy plus cross-contamination is not a "maybe" — someone
-      // who marked anaphylaxis should be told to put it back on the shelf.
-      if (allergy.severity === 'severe') {
-        consider('avoid', `May contain traces of ${label.toLowerCase()} — your severe allergy`)
+  for (const { tag, severity } of profile.allergies) {
+    const label = allergenLabel(tag).toLowerCase()
+    if (containsAllergen(tag)) {
+      add(RANK[severity], 'avoid', `Contains ${label} — your allergy`, recordNote(tag))
+    } else if (tracesAllergen(tag)) {
+      // 'severe' is stored when the user says "may contain" should be Avoid.
+      if (severity === 'severe') {
+        add(RANK[severity], 'avoid', `May contain traces of ${label} — you set this to Avoid`)
       } else {
-        consider('caution', `May contain traces of ${label.toLowerCase()} — your allergy`)
+        add(RANK[severity], 'caution', `May contain traces of ${label} — your allergy`)
       }
     }
   }
+  const allergyTags = new Set(profile.allergies.map((a) => canonicalAllergen(a.tag)))
 
   // 3: intolerances — same canonical matcher as allergies, and traces count.
-  // Before the "could not verify" step: a definite hit is the more useful reason.
   for (const id of profile.intolerances) {
     const option = INTOLERANCE_OPTIONS.find((o) => o.id === id)
     if (!option) continue
-    const hitTag = option.tags.find((tag) => containsAllergen(tag))
+    // Already reported above as an allergy.
+    const tags = option.tags.filter((tag) => !allergyTags.has(canonicalAllergen(tag)))
+    const mine = `your ${option.label.toLowerCase()} intolerance`
+    const hitTag = tags.find(containsAllergen)
+    const traceTag = tags.find(tracesAllergen)
     if (hitTag) {
-      consider(
-        'caution',
-        `Contains ${allergenLabel(hitTag).toLowerCase()} — your ${option.label.toLowerCase()} intolerance`,
-      )
-      continue
-    }
-    const traceTag = option.tags.find((tag) => tracesAllergen(tag))
-    if (traceTag) {
-      consider(
-        'caution',
-        `May contain traces of ${allergenLabel(traceTag).toLowerCase()} — your ${option.label.toLowerCase()} intolerance`,
-      )
+      add(RANK.intolerance, 'caution', `Contains ${allergenLabel(hitTag).toLowerCase()} — ${mine}`, recordNote(hitTag))
+    } else if (traceTag) {
+      add(RANK.intolerance, 'caution', `May contain traces of ${allergenLabel(traceTag).toLowerCase()} — ${mine}`)
     }
   }
 
   // 4: conservative failure (CLAUDE.md hard rule #2). Anything we could not
-  // positively verify, while the user has an allergy OR an intolerance, must
-  // downgrade: "Safe" would be a guess either way.
+  // positively verify must downgrade: "Safe" would be a guess. The avoid list
+  // counts too, because it is the only place for allergies outside the 14.
+  const avoidTerms = profile.customAvoid.map((term) => term.trim()).filter(Boolean)
   const watched = [
     ...profile.allergies.map((a) => a.tag),
     ...INTOLERANCE_OPTIONS.filter((o) => profile.intolerances.includes(o.id)).flatMap((o) => o.tags),
+    ...avoidTerms.flatMap((term) => canonicalAllergen(term) ?? []),
   ]
-  if (watched.length > 0) {
-    const because = profile.allergies.length > 0 ? 'allergies' : 'intolerances'
+  if (watched.length + avoidTerms.length > 0) {
+    const because =
+      profile.allergies.length > 0
+        ? 'allergies'
+        : profile.intolerances.length > 0
+          ? 'intolerances'
+          : 'avoid list'
     // The full list knows more than the top level: a filling nobody recognises
     // is fine once its own ingredients are listed and recognised.
     const listed = product.flatIngredients?.length ? product.flatIngredients : product.ingredients
@@ -256,57 +322,94 @@ export function deriveVerdict(product: VerdictProduct, profile: VerdictInput): V
       const match = watched.find((tag) => often.some((group) => group === canonicalAllergen(tag)))
       return match ? [{ name: i.name, tag: match }] : []
     })[0]
+    const foreign = avoidTerms.length > 0 ? unmatchable(product) : null
 
     if (listed.length === 0) {
       // No ingredient list. Absence of data must never be read as evidence of
       // absence, and a few allergen tags on their own do not prove the rest.
-      consider(
-        'caution',
-        "We have no ingredient list for this product — check the physical label",
-      )
+      add(RANK.unsure, 'caution', 'We have no ingredient list for this product — check the physical label')
     } else if (hidden) {
-      consider(
+      add(
+        RANK.unsure,
         'caution',
         `${hidden.name} often contains ${allergenLabel(hidden.tag).toLowerCase()} — check the physical label`,
       )
     } else if (unknown) {
-      consider(
-        'caution',
-        `${unknown.name} can't be fully verified — checked because of your ${because}`,
-      )
+      add(RANK.unsure, 'caution', `${unknown.name} can't be fully verified — checked because of your ${because}`)
     } else if (unresolvedTags.length > 0) {
       // An allergen tag we do not recognise could be the user's allergen under
       // a name we have not mapped yet.
-      consider(
+      add(
+        RANK.unsure,
         'caution',
         `"${unresolvedTags[0]}" isn't an allergen we recognise — checked because of your ${because}`,
+      )
+    } else if (foreign) {
+      add(
+        RANK.unsure,
+        'caution',
+        `We couldn't compare "${foreign}" with your avoid list — check the physical label`,
       )
     }
   }
 
-  // 5: custom avoid list. Matches the allergen tags too, not just ingredient
-  // text — a user tracking something outside the 14-allergen list was
-  // previously on a strictly weaker path than a declared allergy.
-  for (const term of profile.customAvoid) {
-    const needle = term.trim().toLowerCase()
-    if (!needle) continue
-    // Word-boundary match so "at" does not fire on "oat base".
-    const boundary = new RegExp(`\\b${needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i')
-    const hit =
-      ingredients.some((i) => boundary.test(i.name)) ||
-      boundary.test(withoutTraces(product.ingredientsRaw ?? '')) ||
-      boundary.test(product.name) ||
-      containsAllergen(needle)
-    if (hit) consider('avoid', `Contains ${term.trim()} — on your avoid list`)
+  // 5: custom avoid list. Matches the allergen tags too, not just ingredient text.
+  for (const term of avoidTerms) {
+    const canonical = canonicalAllergen(term)
+    if (canonical && allergyTags.has(canonical)) continue // already reported above
+    const match = matchAvoided(term, product)
+    if (match === 'contains' || containsAllergen(term)) {
+      add(
+        RANK.avoidList,
+        'avoid',
+        `Contains ${term} — on your avoid list`,
+        match === 'contains' ? undefined : recordNote(term),
+      )
+    } else if (match === 'traces' || tracesAllergen(term)) {
+      add(RANK.avoidList, 'caution', `May contain traces of ${term} — on your avoid list`)
+    } else if (match === 'unreadable') {
+      add(RANK.unsure, 'caution', `We can't check labels for "${term}" — check the physical label`)
+    }
   }
 
   // 6: diet patterns. A definite conflict in any chosen diet is the more useful
   // reason, so it is offered before "we could not check".
   const dietFindings = profile.dietPatterns.flatMap((id) => checkDiet(product, id) ?? [])
   const dietFinding = dietFindings.find((f) => f.kind === 'conflict') ?? dietFindings[0]
-  if (dietFinding) consider('caution', dietFinding.rule)
+  if (dietFinding) add(RANK.diet, 'caution', dietFinding.rule)
 
-  return result
+  if (findings.length === 0) return nothingFound(profile)
+
+  const verdict = findings.some((f) => f.verdict === 'avoid') ? 'avoid' : 'caution'
+  const reasons = findings
+    // Once the answer is Avoid, doubts and diets add noise, not information.
+    .filter((f) => verdict === 'caution' || f.rank >= RANK.intolerance)
+    .sort((a, b) => Number(b.verdict === 'avoid') - Number(a.verdict === 'avoid') || b.rank - a.rank)
+    .map(({ rank: _rank, ...reason }) => reason)
+  return { verdict, rule: reasons[0].text, reasons }
+}
+
+/**
+ * The verdict to put on screen when the profile itself is in doubt (still
+ * loading, unreadable, someone else's). Unknown allergies are never "Safe", and
+ * never "no allergies set" either. A Caution or Avoid from what we do know stands.
+ */
+export function verdictWhenInDoubt(result: VerdictResult): VerdictResult {
+  if (result.verdict !== 'safe' && result.verdict !== 'unchecked') return result
+  return { verdict: 'caution', rule: 'We could not check this against your allergies', reasons: [] }
+}
+
+export const VERDICT_LABEL: Record<Verdict, string> = {
+  safe: 'Safe for you',
+  caution: 'Caution',
+  avoid: 'Avoid',
+  unchecked: 'Not checked',
+}
+
+/** What a screen reader hears, in the order the banner shows it. */
+export function verdictSentence(result: VerdictResult): string {
+  const reasons = result.reasons.length > 0 ? result.reasons.map((r) => r.text) : [result.rule]
+  return [VERDICT_LABEL[result.verdict], ...reasons].map((s) => s.replace(/\.$/, '')).join('. ')
 }
 
 /* ---------------------------------------------------------------------------
@@ -316,8 +419,8 @@ export function deriveVerdict(product: VerdictProduct, profile: VerdictInput): V
 /**
  * Hydration status. This is a SAFETY signal, not a loading spinner: if the
  * stored profile cannot be read, the store falls back to empty — and an empty
- * profile makes `deriveVerdict` return "Safe for you" for everything, because
- * every allergy rule is skipped. That must never happen silently, so the UI
+ * profile skips every allergy rule, so a known allergy would go
+ * unmentioned. That must never happen silently, so the UI
  * reads this and warns instead.
  */
 export type ProfileHydration = 'pending' | 'ready' | 'failed'
@@ -345,11 +448,14 @@ const EMPTY_PROFILE: VerdictInput = {
 }
 
 interface DietaryProfileState extends VerdictInput {
+  noAllergies: boolean
   hydration: ProfileHydration
   sync: ProfileSyncMeta
   /** Counts user edits, so a save can tell if anything changed mid-flight. */
   revision: number
   toggleAllergy: (tag: string) => void
+  /** "I have no allergies". Choosing an allergy takes it back. */
+  setNoAllergies: (none: boolean) => void
   setAllergySeverity: (tag: string, severity: AllergySeverity) => void
   toggleIntolerance: (id: string) => void
   toggleDietPattern: (id: string) => void
@@ -368,6 +474,7 @@ interface DietaryProfileState extends VerdictInput {
 /** What is written to localStorage. */
 interface PersistedProfile extends VerdictInput {
   sync: ProfileSyncMeta
+  noAllergies: boolean
   /** An earlier load failed and the user has not reviewed the profile since. */
   needsReview: boolean
 }
@@ -439,9 +546,14 @@ export const useDietaryProfileStore = create<DietaryProfileState>()(
         sync: NO_SYNC,
         revision: 0,
         ...EMPTY_PROFILE,
+        noAllergies: false,
+
+        setNoAllergies: (none) =>
+          set((s) => ({ noAllergies: none && s.allergies.length === 0 })),
 
         toggleAllergy: (tag) =>
           edit((s) => ({
+            noAllergies: false,
             allergies: s.allergies.some((a) => a.tag === tag)
               ? s.allergies.filter((a) => a.tag !== tag)
               : [...s.allergies, { tag, severity: 'moderate' as const }],
@@ -458,11 +570,12 @@ export const useDietaryProfileStore = create<DietaryProfileState>()(
 
         addCustomAvoid: (term) =>
           edit((s) => {
-            const clean = term.trim()
-            if (!clean || s.customAvoid.some((t) => t.toLowerCase() === clean.toLowerCase())) {
-              return null
+            // "kiwi, banana" is two things to look for.
+            const next = [...s.customAvoid]
+            for (const clean of term.split(/[,;\n]/).map((t) => t.trim()).filter(Boolean)) {
+              if (!next.some((t) => t.toLowerCase() === clean.toLowerCase())) next.push(clean)
             }
-            return { customAvoid: [...s.customAvoid, clean] }
+            return next.length > s.customAvoid.length ? { customAvoid: next } : null
           }),
 
         removeCustomAvoid: (term) =>
@@ -471,11 +584,19 @@ export const useDietaryProfileStore = create<DietaryProfileState>()(
         confirmReviewed: () => set({ hydration: 'ready' }),
 
         adopt: (profile, sync) =>
-          set({ ...sanitizeProfile(profile), sync, hydration: 'ready' }),
+          set((s) => ({
+            ...sanitizeProfile(profile),
+            sync,
+            hydration: 'ready',
+            // One person's "none" must never answer for another.
+            noAllergies:
+              s.noAllergies && s.sync.ownerId === sync.ownerId && profile.allergies.length === 0,
+          })),
 
         setSync: (patch) => set((s) => ({ sync: { ...s.sync, ...patch } })),
 
-        reset: () => set({ ...EMPTY_PROFILE, sync: NO_SYNC, hydration: 'ready' }),
+        reset: () =>
+          set({ ...EMPTY_PROFILE, noAllergies: false, sync: NO_SYNC, hydration: 'ready' }),
       }
     },
     {
@@ -490,6 +611,7 @@ export const useDietaryProfileStore = create<DietaryProfileState>()(
       // the warning showed once and the next launch read "no allergies".
       partialize: (s): PersistedProfile => ({
         ...pickProfile(s),
+        noAllergies: s.noAllergies === true,
         sync: s.sync,
         needsReview: s.hydration === 'failed',
       }),
@@ -501,6 +623,7 @@ export const useDietaryProfileStore = create<DietaryProfileState>()(
         const raw = persisted as Partial<PersistedProfile> | undefined
         return {
           ...sanitizeProfile(raw),
+          noAllergies: raw?.noAllergies === true,
           sync: sanitizeSync(raw?.sync),
           needsReview: raw?.needsReview === true,
         }
@@ -515,12 +638,12 @@ export const useDietaryProfileStore = create<DietaryProfileState>()(
         const next: Partial<DietaryProfileState> =
           error || !stored
             ? // Corrupt/unreadable storage. Surface it — never pretend the user
-              // simply has no allergies, because an empty profile makes every
-              // product read "Safe for you".
+              // simply has no allergies.
               { hydration: 'failed' }
             : {
                 hydration: stored.needsReview === true ? 'failed' : 'ready',
                 ...sanitizeProfile(stored),
+                noAllergies: stored.noAllergies === true,
                 sync: sanitizeSync(stored.sync),
               }
         queueMicrotask(() => useDietaryProfileStore.setState(next))
@@ -528,3 +651,10 @@ export const useDietaryProfileStore = create<DietaryProfileState>()(
     },
   ),
 )
+
+/** The profile every verdict on screen is worked out from. */
+export function useVerdictProfile(): VerdictInput {
+  return useDietaryProfileStore(
+    useShallow((s) => ({ ...pickProfile(s), noAllergies: s.noAllergies })),
+  )
+}

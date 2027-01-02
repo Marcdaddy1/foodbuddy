@@ -2,11 +2,11 @@ import { useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import { ScanLine, History, ListChecks, CircleUserRound, ChevronRight, LogIn } from 'lucide-react'
 import { useAuth } from '../hooks/useAuth'
-import { useScanHistory } from '../hooks/useScanHistory'
+import { useCurrentVerdict, useScanHistory } from '../hooks/useScanHistory'
+import { AllergySetupCard } from './AllergySetup'
 import { ConsentBanner } from './ConsentBanner'
 import { VerdictChip } from './VerdictBanner'
 import { findProduct, gradeBand, MOCK_SCANS } from '../lib/mock-catalog'
-import { deriveVerdict, useDietaryProfileStore } from '../stores/dietary-profile'
 
 function greetingForHour(hour: number): string {
   if (hour < 12) return 'Good morning'
@@ -21,10 +21,7 @@ function greetingForHour(hour: number): string {
 export function HomeScreen() {
   const { session, loading, isConfigured, signOut } = useAuth()
   const { data: realScans } = useScanHistory(session?.user.id, 10)
-  const allergies = useDietaryProfileStore((s) => s.allergies)
-  const intolerances = useDietaryProfileStore((s) => s.intolerances)
-  const dietPatterns = useDietaryProfileStore((s) => s.dietPatterns)
-  const customAvoid = useDietaryProfileStore((s) => s.customAvoid)
+  const currentVerdict = useCurrentVerdict()
   const [crash, setCrash] = useState(false)
 
   if (crash) {
@@ -33,7 +30,6 @@ export function HomeScreen() {
     throw new Error('FoodBuddy test crash — verifying Sentry wiring')
   }
 
-  const profile = { allergies, intolerances, dietPatterns, customAvoid }
   const mockScans = MOCK_SCANS.map((scan) => ({
     scan,
     product: findProduct(scan.barcode),
@@ -65,6 +61,8 @@ export function HomeScreen() {
           </p>
         </section>
       )}
+
+      <AllergySetupCard />
 
       <Link
         to="/scan"
@@ -99,9 +97,9 @@ export function HomeScreen() {
                   className="w-40 shrink-0 rounded-2xl bg-surface p-4 shadow-[0_8px_32px_rgba(23,29,20,0.08)] transition-transform active:scale-[0.98]"
                 >
                   <p className="truncate text-sm font-semibold text-ink">
-                    {entry.productName ?? `Barcode ${entry.barcode}`}
+                    {entry.product?.name ?? `Barcode ${entry.barcode}`}
                   </p>
-                  <p className="truncate text-xs text-ink-muted">{entry.brand ?? ' '}</p>
+                  <p className="truncate text-xs text-ink-muted">{entry.product?.brand || ' '}</p>
                   <p className="mt-2 text-lg font-bold tabular-nums text-ink">
                     {entry.score !== null ? (
                       <>
@@ -115,11 +113,9 @@ export function HomeScreen() {
                       '—'
                     )}
                   </p>
-                  {entry.verdict && (
-                    <div className="mt-1.5">
-                      <VerdictChip verdict={entry.verdict} />
-                    </div>
-                  )}
+                  <div className="mt-1.5">
+                    <VerdictChip verdict={currentVerdict(entry.product)} />
+                  </div>
                 </Link>
               ))}
             </div>
@@ -133,7 +129,6 @@ export function HomeScreen() {
             <div className="-mx-4 mt-1 flex gap-3 overflow-x-auto px-4 pb-2">
               {mockScans.map(({ scan, product }) => {
                 if (!product) return null
-                const verdict = deriveVerdict(product, profile)
                 return (
                   <Link
                     key={scan.barcode}
@@ -148,7 +143,7 @@ export function HomeScreen() {
                       <span className="text-xs font-semibold text-ink-muted"> · {gradeBand(product.score)}</span>
                     </p>
                     <div className="mt-1.5">
-                      <VerdictChip verdict={verdict.verdict} />
+                      <VerdictChip verdict={currentVerdict(product)} />
                     </div>
                   </Link>
                 )
